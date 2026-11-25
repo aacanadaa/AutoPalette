@@ -10,9 +10,9 @@
   "contact": {
     "homepage": "https://modrinth.com/mod/autopalette"
   },
-  "license": "Apache-2.0",
+  "license": "Apache-2.0 AND MIT",
   "icon": "assets/autopalette/icon.png",
-  "environment": "*",
+  "environment": "client",
   "entrypoints": {
     "main": [
       "com.example.autopalette.ArtMapDraw"
@@ -24,10 +24,10 @@
   "mixins": [
     "autopalette.mixins.json"
   ],
-  "accessWidener": "autopalette.accesswidener",
   "depends": {
-    "fabricloader": ">=0.16.0",
-    "minecraft": "~1.21.8",
-    "fabric-api": "*"
+    "fabricloader": ">=0.19.3",
+    "minecraft": "26.2",
+    "fabric-api": "*",
+    "java": ">=25"
   }
 }

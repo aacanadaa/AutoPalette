@@ -1,38 +1,28 @@
+/* Port changes for Minecraft 26.2: Copyright (c) 2026 NeonDev.
+   MIT terms: LICENSE-NeonDev-MIT; original work: Apache 2.0. */
 package com.example.autopalette.client;
 
 import com.example.autopalette.client.gui.DrawScreen;
 import com.example.autopalette.client.painter.AutoPainter;
+import com.mojang.blaze3d.platform.InputConstants;
 import net.fabricmc.api.ClientModInitializer;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
-import net.fabricmc.fabric.api.client.keybinding.v1.KeyBindingHelper;
-import net.minecraft.client.option.KeyBinding;
-import net.minecraft.client.util.InputUtil;
-import net.minecraft.client.MinecraftClient;
-import java.util.Locale;
-import org.lwjgl.glfw.GLFW;
+import net.fabricmc.fabric.api.client.keymapping.v1.KeyMappingHelper;
+import net.minecraft.client.KeyMapping;
+import net.minecraft.resources.Identifier;
+import net.minecraft.client.gui.screens.Screen;
 
-public class ArtMapDrawClient implements ClientModInitializer {
-    private static KeyBinding openGuiKey;
+public class ArtMapDrawClient
+implements ClientModInitializer {
+    private static KeyMapping openGuiKey;
 
-    @Override
     public void onInitializeClient() {
-        // Register keybinding to open drawing screen (default key: H)
-        openGuiKey = KeyBindingHelper.registerKeyBinding(new KeyBinding(
-                "key.autopalette.open",
-                InputUtil.Type.KEYSYM,
-                GLFW.GLFW_KEY_H,
-                "category.autopalette"
-        ));
-
+        openGuiKey = KeyMappingHelper.registerKeyMapping((KeyMapping)new KeyMapping("key.autopalette.open", InputConstants.Type.KEYSYM, 72, KeyMapping.Category.register(Identifier.fromNamespaceAndPath("autopalette", "keybindings"))));
         ClientTickEvents.END_CLIENT_TICK.register(client -> {
-            // Check if key is pressed to open DrawScreen
-            while (openGuiKey.wasPressed()) {
-                if (client.player != null) {
-                    client.setScreen(new DrawScreen());
-                }
+            while (openGuiKey.consumeClick()) {
+                if (client.player == null) continue;
+                client.gui.setScreen((Screen)new DrawScreen());
             }
-
-            // Run the painter state machine logic each tick
             AutoPainter.INSTANCE.clientTick();
         });
     }

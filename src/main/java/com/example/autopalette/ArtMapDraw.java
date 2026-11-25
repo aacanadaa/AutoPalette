@@ -1,18 +1,18 @@
+/* Port changes for Minecraft 26.2: Copyright (c) 2026 NeonDev.
+   MIT terms: LICENSE-NeonDev-MIT; original work: Apache 2.0. */
 package com.example.autopalette;
 
-import net.fabricmc.api.ModInitializer;
-import net.minecraft.client.MinecraftClient;
 import java.io.File;
+import net.fabricmc.api.ModInitializer;
+import net.minecraft.client.Minecraft;
 
-public class ArtMapDraw implements ModInitializer {
+public class ArtMapDraw
+implements ModInitializer {
     public static final String MOD_ID = "autopalette";
 
-    @Override
     public void onInitialize() {
-        // Create necessary directory structure
-        File configFolder = new File(MinecraftClient.getInstance().runDirectory, "config/autopalette");
+        File configFolder = new File(Minecraft.getInstance().gameDirectory, "config/autopalette");
         File imagesFolder = new File(configFolder, "images");
-
         if (!imagesFolder.exists()) {
             imagesFolder.mkdirs();
         }

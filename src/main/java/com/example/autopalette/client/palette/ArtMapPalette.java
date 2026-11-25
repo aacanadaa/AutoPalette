@@ -1,98 +1,48 @@
+/* Port changes for Minecraft 26.2: Copyright (c) 2026 NeonDev.
+   MIT terms: LICENSE-NeonDev-MIT; original work: Apache 2.0. */
 package com.example.autopalette.client.palette;
 
 import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
-import net.minecraft.client.MinecraftClient;
-import net.minecraft.registry.Registries;
-import net.minecraft.util.Identifier;
-
 import java.io.InputStream;
 import java.io.InputStreamReader;
+import java.io.Reader;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.resources.Identifier;
+import net.minecraft.world.item.Item;
 
 public class ArtMapPalette {
     private static final String MAPPINGS_RESOURCE_PATH = "/assets/autopalette/mappings.json";
-
-    public static class PaletteEntry {
-        public String itemId;
-        public String displayName;
-        public int colorId;
-        public int r;
-        public int g;
-        public int b;
-
-        public PaletteEntry(String itemId, String displayName, int colorId, int r, int g, int b) {
-            this.itemId = itemId;
-            this.displayName = displayName;
-            this.colorId = colorId;
-            this.r = r;
-            this.g = g;
-            this.b = b;
-        }
-    }
-
-    public static class MappedColor {
-        public PaletteEntry baseEntry;
-        public ShadeLevel shade;
-        public int r, g, b;
-
-        public MappedColor(PaletteEntry baseEntry, ShadeLevel shade, int r, int g, int b) {
-            this.baseEntry = baseEntry;
-            this.shade = shade;
-            this.r = r;
-            this.g = g;
-            this.b = b;
-        }
-    }
-
-    public enum ShadeLevel {
-        DARKENED_1(0, "Darkened (1 Coal)", 0),
-        BASE(1, "Base", 1),
-        LIGHTENED(2, "Lightened (Feather)", 2),
-        DARKENED_2(3, "Darkened (2 Coal)", 3);
-
-        public final int id;
-        public final String name;
-        public final int jsonIndex;
-
-        ShadeLevel(int id, String name, int jsonIndex) {
-            this.id = id;
-            this.name = name;
-            this.jsonIndex = jsonIndex;
-        }
-    }
-
-    private final List<PaletteEntry> baseEntries = new ArrayList<>();
-    private final List<MappedColor> mappedColors = new ArrayList<>();
-    private final Map<Integer, MappedColor> byteToColorMap = new HashMap<>();
+    private final List<PaletteEntry> baseEntries = new ArrayList<PaletteEntry>();
+    private final List<MappedColor> mappedColors = new ArrayList<MappedColor>();
+    private final Map<Integer, MappedColor> byteToColorMap = new HashMap<Integer, MappedColor>();
 
     public ArtMapPalette() {
-        loadPaletteFromResource();
+        this.loadPaletteFromResource();
     }
 
     public List<MappedColor> getMappedColors() {
-        return mappedColors;
+        return this.mappedColors;
     }
 
     public List<PaletteEntry> getBaseEntries() {
-        return baseEntries;
+        return this.baseEntries;
     }
 
     public MappedColor getByByte(byte colorByte) {
-        return byteToColorMap.get((int) colorByte & 0xFF);
+        return this.byteToColorMap.get(colorByte & 0xFF);
     }
 
     private void loadPaletteFromResource() {
-        baseEntries.clear();
-        mappedColors.clear();
-        byteToColorMap.clear();
-
-        // Statically map IDs to Minecraft items
-        Map<Integer, String> itemMappings = new HashMap<>();
+        this.baseEntries.clear();
+        this.mappedColors.clear();
+        this.byteToColorMap.clear();
+        HashMap<Integer, String> itemMappings = new HashMap<Integer, String>();
         itemMappings.put(0, "minecraft:ender_eye");
         itemMappings.put(1, "minecraft:short_grass");
         itemMappings.put(2, "minecraft:pumpkin_seeds");
@@ -155,69 +105,58 @@ public class ArtMapPalette {
         itemMappings.put(59, "minecraft:cobbled_deepslate");
         itemMappings.put(60, "minecraft:raw_iron");
         itemMappings.put(61, "minecraft:glow_lichen");
-
-        try (InputStream is = ArtMapPalette.class.getResourceAsStream(MAPPINGS_RESOURCE_PATH)) {
+        try (InputStream is = ArtMapPalette.class.getResourceAsStream(MAPPINGS_RESOURCE_PATH);){
             if (is == null) {
                 System.err.println("[AutoPalette] mappings.json resource not found!");
                 return;
             }
-            try (InputStreamReader isr = new InputStreamReader(is)) {
-                JsonObject rootObj = JsonParser.parseReader(isr).getAsJsonObject();
+            try (InputStreamReader isr = new InputStreamReader(is);){
+                JsonObject rootObj = JsonParser.parseReader((Reader)isr).getAsJsonObject();
                 JsonObject versionObj = rootObj.getAsJsonObject("1.20");
-
                 for (String keyStr : versionObj.keySet()) {
                     int colorId = Integer.parseInt(keyStr);
                     JsonObject colorEntry = versionObj.getAsJsonObject(keyStr);
                     int baseRgb = colorEntry.get("base").getAsInt();
                     JsonArray colorsArr = colorEntry.getAsJsonArray("colors");
-
-                    String itemId = itemMappings.get(colorId);
+                    String itemId = (String)itemMappings.get(colorId);
                     if (itemId == null) continue;
-
-                    // Fetch display name from registry dynamically if client is initialized
                     String displayName = itemId;
                     try {
-                        displayName = Registries.ITEM.get(Identifier.of(itemId)).getName().getString();
-                    } catch (Exception ignored) {}
-
-                    int baseR = (baseRgb >> 16) & 0xFF;
-                    int baseG = (baseRgb >> 8) & 0xFF;
+                        displayName = ((Item)BuiltInRegistries.ITEM.getValue(Identifier.parse((String)itemId))).getName(new net.minecraft.world.item.ItemStack((Item)BuiltInRegistries.ITEM.getValue(Identifier.parse((String)itemId)))).getString();
+                    }
+                    catch (Exception exception) {
+                        // empty catch block
+                    }
+                    int baseR = baseRgb >> 16 & 0xFF;
+                    int baseG = baseRgb >> 8 & 0xFF;
                     int baseB = baseRgb & 0xFF;
-
                     PaletteEntry paletteEntry = new PaletteEntry(itemId, displayName, colorId, baseR, baseG, baseB);
                     if (colorId != 0 && colorId != 8 && colorId != 36) {
-                        baseEntries.add(paletteEntry);
+                        this.baseEntries.add(paletteEntry);
                     }
-
-                    // Process shade variant colors
-                    for (int variant = 0; variant < colorsArr.size(); variant++) {
+                    for (int variant = 0; variant < colorsArr.size(); ++variant) {
                         int variantRgb = colorsArr.get(variant).getAsInt();
-                        int vr = (variantRgb >> 16) & 0xFF;
-                        int vg = (variantRgb >> 8) & 0xFF;
+                        int vr = variantRgb >> 16 & 0xFF;
+                        int vg = variantRgb >> 8 & 0xFF;
                         int vb = variantRgb & 0xFF;
-
-                        // Find corresponding ShadeLevel
                         ShadeLevel shade = null;
                         for (ShadeLevel sl : ShadeLevel.values()) {
-                            if (sl.jsonIndex == variant) {
-                                shade = sl;
-                                break;
-                            }
+                            if (sl.jsonIndex != variant) continue;
+                            shade = sl;
+                            break;
                         }
                         if (shade == null) continue;
-
                         MappedColor mappedColor = new MappedColor(paletteEntry, shade, vr, vg, vb);
                         if (colorId != 0 && colorId != 8 && colorId != 36) {
-                            mappedColors.add(mappedColor);
+                            this.mappedColors.add(mappedColor);
                         }
-
-                        // Register in byte-to-color lookup table
                         int byteVal = colorId * 4 + variant;
-                        byteToColorMap.put(byteVal, mappedColor);
+                        this.byteToColorMap.put(byteVal, mappedColor);
                     }
                 }
             }
-        } catch (Exception e) {
+        }
+        catch (Exception e) {
             e.printStackTrace();
         }
     }
@@ -225,13 +164,11 @@ public class ArtMapPalette {
     public MappedColor getClosestColor(int r, int g, int b) {
         MappedColor closest = null;
         double minDistance = Double.MAX_VALUE;
-
-        for (MappedColor color : mappedColors) {
-            double dist = getColorDistance(r, g, b, color.r, color.g, color.b);
-            if (dist < minDistance) {
-                minDistance = dist;
-                closest = color;
-            }
+        for (MappedColor color : this.mappedColors) {
+            double dist = this.getColorDistance(r, g, b, color.r, color.g, color.b);
+            if (!(dist < minDistance)) continue;
+            minDistance = dist;
+            closest = color;
         }
         return closest;
     }
@@ -241,5 +178,56 @@ public class ArtMapPalette {
         long gDiff = g1 - g2;
         long bDiff = b1 - b2;
         return Math.sqrt(rDiff * rDiff + gDiff * gDiff + bDiff * bDiff);
+    }
+
+    public static class MappedColor {
+        public PaletteEntry baseEntry;
+        public ShadeLevel shade;
+        public int r;
+        public int g;
+        public int b;
+
+        public MappedColor(PaletteEntry baseEntry, ShadeLevel shade, int r, int g, int b) {
+            this.baseEntry = baseEntry;
+            this.shade = shade;
+            this.r = r;
+            this.g = g;
+            this.b = b;
+        }
+    }
+
+    public static class PaletteEntry {
+        public String itemId;
+        public String displayName;
+        public int colorId;
+        public int r;
+        public int g;
+        public int b;
+
+        public PaletteEntry(String itemId, String displayName, int colorId, int r, int g, int b) {
+            this.itemId = itemId;
+            this.displayName = displayName;
+            this.colorId = colorId;
+            this.r = r;
+            this.g = g;
+            this.b = b;
+        }
+    }
+
+    public static enum ShadeLevel {
+        DARKENED_1(0, "Darkened (1 Coal)", 0),
+        BASE(1, "Base", 1),
+        LIGHTENED(2, "Lightened (Feather)", 2),
+        DARKENED_2(3, "Darkened (2 Coal)", 3);
+
+        public final int id;
+        public final String name;
+        public final int jsonIndex;
+
+        private ShadeLevel(int id, String name, int jsonIndex) {
+            this.id = id;
+            this.name = name;
+            this.jsonIndex = jsonIndex;
+        }
     }
 }
