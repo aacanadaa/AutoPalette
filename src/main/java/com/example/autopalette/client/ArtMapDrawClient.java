@@ -17,7 +17,7 @@ implements ClientModInitializer {
     private static KeyMapping openGuiKey;
 
     public void onInitializeClient() {
-        openGuiKey = KeyMappingHelper.registerKeyMapping((KeyMapping)new KeyMapping("key.autopalette.open", InputConstants.Type.KEYSYM, 72, KeyMapping.Category.register(Identifier.fromNamespaceAndPath("autopalette", "keybindings"))));
+        openGuiKey = KeyMappingHelper.registerKeyMapping((KeyMapping)new KeyMapping("key.autopalette.open", InputConstants.Type.KEYBOARD, 72, KeyMapping.Category.register(Identifier.fromNamespaceAndPath("autopalette", "keybindings"))));
         ClientTickEvents.END_CLIENT_TICK.register(client -> {
             while (openGuiKey.consumeClick()) {
                 if (client.player == null) continue;
