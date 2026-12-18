@@ -12,78 +12,106 @@
 
 Tired of sitting at an easel for hours, clicking pixel-by-pixel with dyes, just to paint a custom image in Minecraft?
 
-AutoPalette is a lightweight, client-side Fabric mod for Minecraft 1.21.x that automates painting custom images on server-side ArtMap (or DFArt) easels. Simply select your image, check the automatically generated shopping list of dyes, sit down, and let the mod paint for you!
+**AutoPalette v2.0.1** is a client-side Fabric mod for **Minecraft 26.3** that automates painting custom images on server-side ArtMap (or DFArt) easels — featuring a frosted-glass auto-scaling GUI, 19 dithering and color-matching modes, persistent caching, a built-in full-resolution image splitter, smart material highlighting, and Discord webhook notifications.
+
+---
+
+## Screenshots
+
+### Main Panel (Settings, Folder Browser & Live Preview)
+![AutoPalette Main Panel](docs/screenshots/main-panel.png)
+
+### Materials Grid & Inventory Tracking
+![AutoPalette Materials Grid](docs/screenshots/materials-grid.png)
+
+### Dithering Picker (19 Modes)
+![AutoPalette Dithering Picker](docs/screenshots/dithering-picker.png)
+
+### Multi-ArtMap Image Splitter
+![AutoPalette Image Splitter](docs/screenshots/image-splitter.png)
+
+### Discord Webhook Settings
+![AutoPalette Discord Webhook Settings](docs/screenshots/discord-webhook.png)
 
 ---
 
 ## Features
 
-* **Intuitive In-Game GUI**: Press H (customizable) to open a control dashboard inside the game. Browse local images, tweak settings, and watch your image preview change in real-time.
-* **Quantization and Dithering**: Choose between direct nearest-color matching or high-fidelity Floyd-Steinberg dithering to make pictures look incredibly crisp on the map.
-* **Max Colors Palette Limiter**: Restrict your image's palette to the top Unlimited, 32, 16, or 8 most frequent colors. The GUI preview re-renders instantly to reflect your choice.
-* **In-Game Shopping List**: The Materials tab calculates exactly how many dyes, coal, and feathers you need. It even renders live 16x16 Minecraft item icons next to each entry.
-* **Smart Pixel Skipping**: The mod reads the canvas state before drawing and automatically skips painting any pixels that already match your image, saving you massive amounts of dye and drawing time.
-* **Coal and Charcoal Interchangeability**: The mod intelligently treats coal and charcoal interchangeably for shading and base black steps, utilizing whatever is available in your inventory.
-* **Pixel-Perfect Alignment**: Utilizes pre-serialized lookups (east.ser, west.ser, etc.) and a vanilla MapColor database (mappings.json) to guarantee 100% boundary alignment and color accuracy on the canvas.
+* **Frosted-Glass Responsive UI**: Press `H` (customizable in Controls) to open the centered dashboard. Uses Minecraft's native menu background blur and automatically scales cleanly on **Default / Auto GUI Scale** across 720p, 1080p, 1440p, 4K, and small windows.
+* **Persistent Cache & Settings**: Your loaded ArtMap, mapped preview, materials list, dithering settings, active folder, and highlight state are saved to `config/autopalette/` (`config.json` + `cache/`). Closing the GUI or restarting Minecraft never wipes your active painting until you pick a new image or click **Clear ArtMap**.
+* **19 Dithering & Color-Matching Modes**:
+  * **No Dithering (4):** `None: RGB Nearest`, `None: Perceptual` (Redmean), `None: CIELAB`, `None: Posterized`
+  * **Error Diffusion (8):** `Floyd-Steinberg`, `Atkinson`, `Jarvis-Judice-Ninke`, `Stucki`, `Burkes`, `Sierra (3-Row)`, `Sierra Two-Row`, `Sierra Lite` (with **Serpentine** scanning toggle)
+  * **Ordered / Pattern (5):** `Bayer 2x2`, `Bayer 4x4`, `Bayer 8x8`, `Bayer 16x16`, `Halftone Dot 4x4`
+  * **Noise (2):** `Interleaved Noise`, `Random Noise`
+  * Plus **Strength** (`25%`–`150%`), **Color Metric** (`RGB` / `Redmean` / `CIELAB`), **Dyes Only**, **Max Colors** (`All`, `32`, `16`, `8`), and selectable canvas sizes (`32×32`, `64×64`, `128×128`) with `Fit` / `Fill` / `Stretch`.
+* **Direct Upload, Folder Browser & Toggleable Thumbnails**:
+  * Click **Upload** to pick an image from anywhere on your computer using the native file dialog (copies directly into the active subfolder inside `config/autopalette/images/`).
+  * Navigate subfolders with `.. (Up folder)` and `[D]` entries, browse with mouse-wheel scrolling, and toggle off-thread thumbnail previews with **Img: ON/OFF**.
+  * Supports `.png`, `.jpg`, `.jpeg`, `.bmp`, and `.gif` (case-insensitive) plus an **Open** folder button.
+* **Compact 2-Column Materials Grid & Highlighting**:
+  * Shows up to **14 materials at once** with live `have/need` color-coded counts (green/yellow/red), hover tooltips (exact counts + stacks + remainder), **All / Missing** filter toggle, and **Export** to TXT/CSV + clipboard.
+  * Toggle **Highlight** to outline all needed items in green inside chests and inventories — or click any material tile to focus-highlight just that single item in **gold**.
+  * Treats **coal/charcoal** and **white dye/bone meal** interchangeably for both highlighting and painting.
+* **Built-In Full-Resolution Image Splitter**:
+  * Click **Image Splitter** at the bottom of the panel to slice large images into multi-ArtMap murals (`1–10` cols × `1–10` rows, plus presets `2x2`, `2x3`, `3x2`, `3x3`, `4x2`).
+  * Choose a source image *without* cluttering `config/autopalette/images/` with the unsplit original.
+  * Pick **Fill / Crop**, **Fit / Pad**, or **Stretch**, preview the exact cut grid in crisp high-DPI, and save full-resolution tiles (with `layout.txt`) directly into a new subfolder inside `config/autopalette/images/`.
+* **Discord Webhook Notifications**:
+  * Click **Webhook** at the bottom of the panel to configure, paste, test, and persist a Discord webhook URL.
+  * Supports notifications for **Painting Finished**, **Missing Material**, and **Stop / Error**, with optional stats (canvas, dithering, pixels, passes, elapsed time, player, server), custom sender name, and optional mention/ping (`@here` or `<@userID>`).
+* **Reliable Auto-Painting**:
+  * **Pause / Resume** and **Stop** controls, accurate click-based progress bar (`0–100%`), smart pixel skipping, multiple paint orders (`Snake`, `Row by Row`, `Column by Column`, `Color-Optimized`), optional **Verify** passes, and **Auto-Save** (`/artmap save <name>`).
 
 ---
 
 ## How to Use
 
-1. **Import Images**: Put your image files (PNG or JPG) into the `.minecraft/config/autopalette/images/` directory.
-2. **Open the GUI**: Sit on an ArtMap easel with a canvas, and press H to open the panel.
-3. **Set Up**: Select your image, toggle dithering, set your drawing delay, and choose your color limit.
-   ![GUI in game](https://cdn.modrinth.com/data/cached_images/76bbe40e593a4f935f502cc590b1f84610ba0a36_0.webp)
-4. **Collect Dyes**: Click the Materials tab to check your shopping list, and gather the required items in your inventory.
-   ![Material List GUI](https://cdn.modrinth.com/data/cached_images/4bc3295dfda3c289cf2de34a39b12573389b8630.png)
-5. **Draw**: Click Start Drawing! The mod will automatically swap tools/dyes into your hotbar, turn your camera, and paint the canvas.
+1. **Open AutoPalette**: Sit on an ArtMap easel (or stand nearby to prep) and press **`H`**.
+2. **Import an Image**: Click **Upload** to copy an image into `config/autopalette/images/`, drop files directly into that folder, or use **Image Splitter** to split a large photo into a subfolder of tiles.
+3. **Adjust Settings**: Pick a dithering mode, canvas size (`32×32`, `64×64`, `128×128`), fit mode, color limit, delay, and paint order while checking the live **Mapped / Original** preview.
+4. **Gather Materials**: Switch to the **Mats** tab to view live `have/need` counts. Enable **Highlight** (or click a single tile to focus it in gold) so needed items stand out inside chests and inventories.
+5. **Configure Webhook (Optional)**: Click **Webhook**, paste your Discord webhook URL, click **Test Webhook**, and **Save & Back**.
+6. **Draw**: Sit on the easel and click **START DRAWING**!
 
 ---
 
 ## Dependencies & Compatibility
 
 * **Platform**: Fabric
-* **Minecraft Version**: 1.21.8 (supports minor releases 1.21.9 through 1.21.11 out of the box).
-* **Dependencies**: Fabric Loader and Fabric API only.
-* **Server Compatibility**: Works on any server running the ArtMap or DFArt Bukkit/Spigot plugins.
+* **Minecraft Version**: `26.3`
+* **Java**: `25+`
+* **Dependencies**: Fabric Loader (`>=0.20.0`) and Fabric API (`0.167.0+26.3`).
+* **Server Compatibility**: Works on servers running ArtMap or DFArt plugins.
 
 ---
 
-## Developer Setup & Compilation
-
-If you want to build AutoPalette from the source code yourself:
-
-### 1. Clone the Repository
+## Building from Source
 
 ```bash
 git clone https://github.com/aacanadaa/AutoPalette.git
 cd AutoPalette
-```
-
-### 2. Build the .jar File
-
-This project uses Gradle. Run the compiler command appropriate for your Operating System:
-
-```bash
-# On Windows:
-gradlew build
-
-# On Mac/Linux:
 ./gradlew build
 ```
 
-Once completed, the compiled, production-ready mod will be located in the `build/libs/` directory.
+*(On Windows, run `gradlew.bat build`.)*
+
+The compiled JAR will be output to `build/libs/AutoPalette-2.0.1+26.3.jar`.
+
+---
+
+## Configuration & Storage
+
+All persistent files live under `.minecraft/config/autopalette/`:
+* `config.json` — settings, webhook configuration, UI preferences, splitter defaults, and highlight state.
+* `images/` — image library and subfolders (including generated splitter mural folders).
+* `cache/` — cached active ArtMap metadata and compact grid data (`active_artmap.json`, `active_grid.bin`).
+* `exports/` — exported material lists (`.txt` and `.csv`).
 
 ---
 
 ## License
 
-This project is licensed under the [Apache License 2.0](LICENSE).
+This project is licensed under the [Apache License 2.0](LICENSE) (Minecraft 26.2+ port changes under [MIT](LICENSE-NeonDev-MIT)). See [NOTICE](NOTICE) for details.
 
-## Contributing & Support
-
-Contributions, bug reports, and pull requests are welcome. If you encounter a bug or have a suggestion, please open an issue in the Issues tab above.
-
----
-
-*Disclaimer: This is a client-side utility mod. Please check your server's rules regarding automation and automated gameplay elements before using this mod on public multiplayer networks.*
+*Disclaimer: This is a client-side utility mod. Please check your server's rules regarding automation before using it on public multiplayer networks.*

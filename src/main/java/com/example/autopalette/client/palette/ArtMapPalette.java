@@ -18,9 +18,17 @@ import net.minecraft.world.item.Item;
 
 public class ArtMapPalette {
     private static final String MAPPINGS_RESOURCE_PATH = "/assets/autopalette/mappings.json";
+    private static ArtMapPalette instance;
     private final List<PaletteEntry> baseEntries = new ArrayList<PaletteEntry>();
     private final List<MappedColor> mappedColors = new ArrayList<MappedColor>();
     private final Map<Integer, MappedColor> byteToColorMap = new HashMap<Integer, MappedColor>();
+
+    public static synchronized ArtMapPalette getInstance() {
+        if (instance == null) {
+            instance = new ArtMapPalette();
+        }
+        return instance;
+    }
 
     public ArtMapPalette() {
         this.loadPaletteFromResource();
