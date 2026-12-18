@@ -19,19 +19,19 @@
 ## 界面截图
 
 ### 主面板（设置、文件夹浏览与实时预览）
-![AutoPalette 主面板](docs/screenshots/main-panel.png)
+![AutoPalette 主面板](https://raw.githubusercontent.com/aacanadaa/AutoPalette/main/docs/screenshots/main-panel.png)
 
 ### 材料网格与背包数量追踪
-![AutoPalette 材料网格](docs/screenshots/materials-grid.png)
+![AutoPalette 材料网格](https://raw.githubusercontent.com/aacanadaa/AutoPalette/main/docs/screenshots/materials-grid.png)
 
 ### 抖动模式选择器（19 种模式）
-![AutoPalette 抖动模式选择器](docs/screenshots/dithering-picker.png)
+![AutoPalette 抖动模式选择器](https://raw.githubusercontent.com/aacanadaa/AutoPalette/main/docs/screenshots/dithering-picker.png)
 
 ### 多画幅图片分割器
-![AutoPalette 图片分割器](docs/screenshots/image-splitter.png)
+![AutoPalette 图片分割器](https://raw.githubusercontent.com/aacanadaa/AutoPalette/main/docs/screenshots/image-splitter.png)
 
 ### Discord Webhook 设置
-![AutoPalette Discord Webhook 设置](docs/screenshots/discord-webhook.png)
+![AutoPalette Discord Webhook 设置](https://raw.githubusercontent.com/aacanadaa/AutoPalette/main/docs/screenshots/discord-webhook.png)
 
 ---
 

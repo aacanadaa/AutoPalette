@@ -19,19 +19,19 @@ Minecraft에서 이젤에 몇 시간씩 앉아 염료로 픽셀 하나씩 클릭
 ## 스크린샷
 
 ### 메인 패널 (설정, 폴더 브라우저, 실시간 미리보기)
-![AutoPalette 메인 패널](docs/screenshots/main-panel.png)
+![AutoPalette 메인 패널](https://raw.githubusercontent.com/aacanadaa/AutoPalette/main/docs/screenshots/main-panel.png)
 
 ### 재료 그리드 및 인벤토리 추적
-![AutoPalette 재료 그리드](docs/screenshots/materials-grid.png)
+![AutoPalette 재료 그리드](https://raw.githubusercontent.com/aacanadaa/AutoPalette/main/docs/screenshots/materials-grid.png)
 
 ### 디더링 선택기 (19개 모드)
-![AutoPalette 디더링 선택기](docs/screenshots/dithering-picker.png)
+![AutoPalette 디더링 선택기](https://raw.githubusercontent.com/aacanadaa/AutoPalette/main/docs/screenshots/dithering-picker.png)
 
 ### 멀티 ArtMap 이미지 분할기
-![AutoPalette 이미지 분할기](docs/screenshots/image-splitter.png)
+![AutoPalette 이미지 분할기](https://raw.githubusercontent.com/aacanadaa/AutoPalette/main/docs/screenshots/image-splitter.png)
 
 ### Discord Webhook 설정
-![AutoPalette Discord Webhook 설정](docs/screenshots/discord-webhook.png)
+![AutoPalette Discord Webhook 설정](https://raw.githubusercontent.com/aacanadaa/AutoPalette/main/docs/screenshots/discord-webhook.png)
 
 ---
 

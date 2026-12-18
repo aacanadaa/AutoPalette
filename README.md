@@ -19,19 +19,19 @@ Tired of sitting at an easel for hours, clicking pixel-by-pixel with dyes, just 
 ## Screenshots
 
 ### Main Panel (Settings, Folder Browser & Live Preview)
-![AutoPalette Main Panel](docs/screenshots/main-panel.png)
+![AutoPalette Main Panel](https://raw.githubusercontent.com/aacanadaa/AutoPalette/main/docs/screenshots/main-panel.png)
 
 ### Materials Grid & Inventory Tracking
-![AutoPalette Materials Grid](docs/screenshots/materials-grid.png)
+![AutoPalette Materials Grid](https://raw.githubusercontent.com/aacanadaa/AutoPalette/main/docs/screenshots/materials-grid.png)
 
 ### Dithering Picker (19 Modes)
-![AutoPalette Dithering Picker](docs/screenshots/dithering-picker.png)
+![AutoPalette Dithering Picker](https://raw.githubusercontent.com/aacanadaa/AutoPalette/main/docs/screenshots/dithering-picker.png)
 
 ### Multi-ArtMap Image Splitter
-![AutoPalette Image Splitter](docs/screenshots/image-splitter.png)
+![AutoPalette Image Splitter](https://raw.githubusercontent.com/aacanadaa/AutoPalette/main/docs/screenshots/image-splitter.png)
 
 ### Discord Webhook Settings
-![AutoPalette Discord Webhook Settings](docs/screenshots/discord-webhook.png)
+![AutoPalette Discord Webhook Settings](https://raw.githubusercontent.com/aacanadaa/AutoPalette/main/docs/screenshots/discord-webhook.png)
 
 ---
 

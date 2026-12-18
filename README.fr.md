@@ -19,19 +19,19 @@ Fatigué de rester des heures sur un chevalet, à cliquer pixel par pixel avec d
 ## Captures d'écran
 
 ### Panneau principal (Paramètres, explorateur de dossiers et aperçu)
-![Panneau principal AutoPalette](docs/screenshots/main-panel.png)
+![Panneau principal AutoPalette](https://raw.githubusercontent.com/aacanadaa/AutoPalette/main/docs/screenshots/main-panel.png)
 
 ### Grille de matériaux et suivi d'inventaire
-![Grille de matériaux AutoPalette](docs/screenshots/materials-grid.png)
+![Grille de matériaux AutoPalette](https://raw.githubusercontent.com/aacanadaa/AutoPalette/main/docs/screenshots/materials-grid.png)
 
 ### Sélecteur de tramage (19 modes)
-![Sélecteur de tramage AutoPalette](docs/screenshots/dithering-picker.png)
+![Sélecteur de tramage AutoPalette](https://raw.githubusercontent.com/aacanadaa/AutoPalette/main/docs/screenshots/dithering-picker.png)
 
 ### Découpeur d'images multi-ArtMap
-![Découpeur d'images AutoPalette](docs/screenshots/image-splitter.png)
+![Découpeur d'images AutoPalette](https://raw.githubusercontent.com/aacanadaa/AutoPalette/main/docs/screenshots/image-splitter.png)
 
 ### Paramètres Discord Webhook
-![Paramètres Discord Webhook AutoPalette](docs/screenshots/discord-webhook.png)
+![Paramètres Discord Webhook AutoPalette](https://raw.githubusercontent.com/aacanadaa/AutoPalette/main/docs/screenshots/discord-webhook.png)
 
 ---
 

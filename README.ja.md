@@ -19,19 +19,19 @@ Minecraft でイーゼルに何時間も座って、染料で 1 ピクセルず�
 ## スクリーンショット
 
 ### メインパネル（設定・フォルダブラウザ・ライブプレビュー）
-![AutoPalette メインパネル](docs/screenshots/main-panel.png)
+![AutoPalette メインパネル](https://raw.githubusercontent.com/aacanadaa/AutoPalette/main/docs/screenshots/main-panel.png)
 
 ### 素材グリッド・インベントリ集計
-![AutoPalette 素材グリッド](docs/screenshots/materials-grid.png)
+![AutoPalette 素材グリッド](https://raw.githubusercontent.com/aacanadaa/AutoPalette/main/docs/screenshots/materials-grid.png)
 
 ### ディザリング選択（19 モード）
-![AutoPalette ディザリング選択](docs/screenshots/dithering-picker.png)
+![AutoPalette ディザリング選択](https://raw.githubusercontent.com/aacanadaa/AutoPalette/main/docs/screenshots/dithering-picker.png)
 
 ### マルチ ArtMap 画像分割ツール
-![AutoPalette 画像分割ツール](docs/screenshots/image-splitter.png)
+![AutoPalette 画像分割ツール](https://raw.githubusercontent.com/aacanadaa/AutoPalette/main/docs/screenshots/image-splitter.png)
 
 ### Discord Webhook 設定
-![AutoPalette Discord Webhook 設定](docs/screenshots/discord-webhook.png)
+![AutoPalette Discord Webhook 設定](https://raw.githubusercontent.com/aacanadaa/AutoPalette/main/docs/screenshots/discord-webhook.png)
 
 ---
 
