@@ -114,4 +114,4 @@ All persistent files live under `.minecraft/config/autopalette/`:
 
 This project is licensed under the [Apache License 2.0](LICENSE).
 
-*Disclaimer: This is a client-side utility mod. Please check your server's rules regarding automation before using it on public multiplayer networks.*
+*Disclaimer: This is a client-side utility mod. Please check your server's rules regarding automation before using it on public multiplayer networks. This is though, on the official mod list of DemocracyCraft. *
