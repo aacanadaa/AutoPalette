@@ -8,71 +8,105 @@
 [![Downloads](https://img.shields.io/modrinth/dt/autopalette?label=Downloads&logo=modrinth)](https://modrinth.com/mod/autopalette)
 [![CurseForge Downloads](https://img.shields.io/curseforge/dt/1577747?label=Downloads&logo=curseforge&color=F16436)](https://www.curseforge.com/minecraft/mc-mods/artmap-autopalette)
 [![License](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](LICENSE)
-[![Ko-fi](https://ko-fi.com/img/githubbutton_sm.svg)](https://ko-fi.com/suoim)
+[![Ko-fi](https://img.shields.io/badge/Ko--fi-Support%20me-ff5e5b?logo=kofi&logoColor=white)](https://ko-fi.com/suoim)
 
 Fatigué de rester des heures sur un chevalet, à cliquer pixel par pixel avec des teintures, juste pour peindre une image personnalisée dans Minecraft ?
 
-AutoPalette est un mod Fabric client léger pour Minecraft 1.21.x qui automatise le dessin d'images personnalisées sur les chevalets ArtMap (ou DFArt) côté serveur. Sélectionnez votre image, consultez la liste de courses en teintures générée automatiquement, asseyez-vous, et laissez le mod peindre pour vous !
+**AutoPalette v2.0.1** est un mod Fabric client pour **Minecraft 26.3** qui automatise le dessin d'images personnalisées sur les chevalets ArtMap (ou DFArt) côté serveur — avec une interface verre dépoli à mise à l'échelle automatique, 19 modes de tramage et de correspondance des couleurs, un cache persistant, un découpeur d'images pleine résolution intégré, le surlignage intelligent des matériaux et les notifications Discord Webhook.
+
+---
+
+## Captures d'écran
+
+### Panneau principal (Paramètres, explorateur de dossiers et aperçu)
+![Panneau principal AutoPalette](docs/screenshots/main-panel.png)
+
+### Grille de matériaux et suivi d'inventaire
+![Grille de matériaux AutoPalette](docs/screenshots/materials-grid.png)
+
+### Sélecteur de tramage (19 modes)
+![Sélecteur de tramage AutoPalette](docs/screenshots/dithering-picker.png)
+
+### Découpeur d'images multi-ArtMap
+![Découpeur d'images AutoPalette](docs/screenshots/image-splitter.png)
+
+### Paramètres Discord Webhook
+![Paramètres Discord Webhook AutoPalette](docs/screenshots/discord-webhook.png)
 
 ---
 
 ## Fonctionnalités
 
-* **GUI en jeu intuitive** : Appuyez sur H (personnalisable) pour ouvrir un tableau de bord dans le jeu. Parcourez les images locales, réglez les options, et regardez l'aperçu changer en temps réel.
-* **Quantisation et tramage** : Choisissez entre la correspondance de couleur la plus proche directe ou le tramage Floyd-Steinberg haute fidélité pour un rendu incroyablement net sur la carte.
-* **Limiteur de palette max** : Limitez la palette de votre image aux couleurs les plus fréquentes : Illimité, 32, 16 ou 8. L'aperçu GUI se rééxécute instantanément.
-* **Liste de courses en jeu** : L'onglet Matériaux calcule exactement combien de teintures, de charbon et de plumes il vous faut. Il affiche même les icônes d'objets Minecraft 16x16 en direct.
-* **Saut de pixels intelligent** : Le mod lit l'état du canevas avant de dessiner et saute automatiquement les pixels déjà identiques à votre image, vous faisant économiser énormément de teintures et de temps.
-* **Charbon et charbon de bois interchangeables** : Le mod traite intelligemment charbon et charbon de bois comme interchangeables pour l'ombrage et les étapes noires de base, utilisant ce qui est disponible dans votre inventaire.
-* **Alignement pixel parfait** : Utilise des lookups pré-sérialisés (east.ser, west.ser, etc.) et une base de données MapColor vanilla (mappings.json) pour garantir un alignement de bord et une précision colorimétrique de 100 % sur le canevas.
+* **Interface en verre dépoli adaptative** : Appuyez sur `H` (configurable dans les contrôles) pour ouvrir le panneau centré. Utilise le flou natif de l'arrière-plan de Minecraft et s'adapte proprement à l'**échelle GUI par défaut / Auto** (720p, 1080p, 1440p, 4K et petites fenêtres).
+* **Cache et paramètres persistants** : Votre ArtMap chargé, l'aperçu mappé, la liste des matériaux, les réglages de tramage, le dossier actif et l'état du surlignage sont enregistrés dans `config/autopalette/` (`config.json` + `cache/`). Fermer l'interface ou redémarrer Minecraft ne réinitialise jamais votre travail tant que vous ne choisissez pas une autre image ou ne cliquez pas sur **Clear ArtMap**.
+* **19 modes de tramage et de correspondance des couleurs** :
+  * **Sans tramage (4) :** `None: RGB Nearest`, `None: Perceptual` (Redmean), `None: CIELAB`, `None: Posterized`
+  * **Diffusion d'erreur (8) :** `Floyd-Steinberg`, `Atkinson`, `Jarvis-Judice-Ninke`, `Stucki`, `Burkes`, `Sierra (3-Row)`, `Sierra Two-Row`, `Sierra Lite` (avec option **Serpentine**)
+  * **Ordonné / Motif (5) :** `Bayer 2x2`, `Bayer 4x4`, `Bayer 8x8`, `Bayer 16x16`, `Halftone Dot 4x4`
+  * **Bruit (2) :** `Interleaved Noise`, `Random Noise`
+  * Plus **Force** (`25%`–`150%`), **Métrique de couleur** (`RGB` / `Redmean` / `CIELAB`), **Dyes Only**, **Max Colors** (`All`, `32`, `16`, `8`), et résolutions sélectionnables (`32×32`, `64×64`, `128×128`) avec `Fit` / `Fill` / `Stretch`.
+* **Import direct, dossiers et miniatures activables** :
+  * Cliquez sur **Upload** pour sélectionner une image via l'explorateur natif de votre système (copiée automatiquement dans le sous-dossier actif de `config/autopalette/images/`).
+  * Naviguez dans les sous-dossiers avec `.. (Up folder)` et `[D]`, faites défiler à la molette, et activez/désactivez les miniatures asynchrones avec **Img: ON/OFF**.
+  * Prend en charge `.png`, `.jpg`, `.jpeg`, `.bmp` et `.gif` (insensible à la casse) ainsi qu'un bouton **Open** pour ouvrir le dossier.
+* **Grille de matériaux 2 colonnes et surlignage** :
+  * Affiche jusqu'à **14 matériaux à la fois** avec compteurs `possédé/requis` colorés (vert/jaune/rouge), infobulles détaillées (quantité, stacks + reste), filtre **All / Missing**, et **Export** TXT/CSV + presse-papiers.
+  * Activez **Highlight** pour encadrer en vert tous les objets requis dans les coffres et inventaires — ou cliquez sur une seule case pour la cibler uniquement en **or**.
+  * Traite **charbon / charbon de bois** et **teinture blanche / poudre d'os** de manière interchangeable.
+* **Découpeur d'images pleine résolution intégré** :
+  * Cliquez sur **Image Splitter** en bas du panneau pour découper de grandes images en fresques multi-ArtMap (`1–10` cols × `1–10` lignes, préréglages `2x2`, `2x3`, `3x2`, `3x3`, `4x2`).
+  * Choisissez l'image source *sans* encombrer `config/autopalette/images/` avec l'original non découpé.
+  * Sélectionnez **Fill / Crop**, **Fit / Pad** ou **Stretch**, vérifiez la grille de découpe en haute résolution et enregistrez les tuiles pleine résolution (avec `layout.txt`) dans un nouveau sous-dossier.
+* **Notifications Discord Webhook** :
+  * Cliquez sur **Webhook** en bas du panneau pour configurer, coller, tester et sauvegarder votre URL de webhook Discord.
+  * Alertes pour **Fin de peinture**, **Matériau manquant** et **Arrêt / Erreur**, avec statistiques optionnelles, nom personnalisé et mention (`@here` ou `<@userID>`).
+* **Dessin automatique fiable** :
+  * Boutons **Pause / Resume** et **Stop**, barre de progression exacte (`0–100%`), saut intelligent des pixels déjà identiques, plusieurs ordres de dessin (`Snake`, ligne par ligne, colonne par colonne, `Color-Optimized`), passes **Verify** et **Auto-Save** (`/artmap save <name>`).
 
 ---
 
-## Comment l'utiliser
+## Utilisation
 
-1. **Importer des images** : Placez vos fichiers PNG ou JPG dans le répertoire `.minecraft/config/autopalette/images/`.
-2. **Ouvrir la GUI** : Asseyez-vous sur un chevalet ArtMap avec un canevas et appuyez sur H.
-3. **Configurer** : Sélectionnez votre image, activez le tramage, définissez le délai de dessin et choisissez la limite de couleurs.
-   ![GUI en jeu](https://cdn.modrinth.com/data/cached_images/76bbe40e593a4f935f502cc590b1f84610ba0a36_0.webp)
-4. **Collecter les teintures** : Cliquez sur l'onglet Matériaux pour voir votre liste, et rassemblez les objets requis dans votre inventaire.
-   ![GUI liste de matériaux](https://cdn.modrinth.com/data/cached_images/4bc3295dfda3c289cf2de34a39b12573389b8630.png)
-5. **Dessiner** : Cliquez sur Démarrer le dessin ! Le mod échangera automatiquement outils/teintures vers votre hotbar, tournera votre caméra et peindra le canevas.
+1. **Ouvrir AutoPalette** : Asseyez-vous sur un chevalet ArtMap (ou préparez-vous à proximité) et appuyez sur **`H`**.
+2. **Importer une image** : Cliquez sur **Upload**, placez vos fichiers dans `config/autopalette/images/`, ou utilisez **Image Splitter** pour découper une grande image en sous-dossier.
+3. **Régler les paramètres** : Choisissez le mode de tramage, la taille (`32×32`, `64×64`, `128×128`), l'ajustement, la limite de couleurs, le délai et l'ordre tout en vérifiant l'aperçu **Mapped / Original**.
+4. **Rassembler les matériaux** : Ouvrez l'onglet **Mats** pour voir vos quantités `possédé/requis`. Activez **Highlight** (ou cliquez sur un objet pour le cibler en or) afin de repérer rapidement vos teintures.
+5. **Configurer le Webhook (optionnel)** : Cliquez sur **Webhook**, collez votre URL Discord, cliquez sur **Test Webhook**, puis **Save & Back**.
+6. **Peindre** : Asseyez-vous sur le chevalet et cliquez sur **START DRAWING** !
 
 ---
 
 ## Dépendances et compatibilité
 
 * **Plateforme** : Fabric
-* **Version Minecraft** : 1.21.8 (prend en charge les versions mineures 1.21.9 à 1.21.11 nativement).
-* **Dépendances** : Fabric Loader et Fabric API uniquement.
-* **Compatibilité serveur** : Fonctionne sur tout serveur avec les plugins ArtMap ou DFArt Bukkit/Spigot.
+* **Version Minecraft** : `26.3`
+* **Java** : `25+`
+* **Dépendances** : Fabric Loader (`>=0.20.0`) et Fabric API (`0.167.0+26.3`).
+* **Compatibilité serveur** : Fonctionne sur tout serveur utilisant ArtMap ou DFArt.
 
 ---
 
-## Configuration développeur et compilation
-
-Si vous voulez compiler AutoPalette depuis le code source :
-
-### 1. Cloner le dépôt
+## Compiler depuis les sources
 
 ```bash
 git clone https://github.com/aacanadaa/AutoPalette.git
 cd AutoPalette
-```
-
-### 2. Compiler le .jar
-
-Ce projet utilise Gradle. Lancez la commande adaptée à votre système :
-
-```bash
-# Windows :
-gradlew build
-
-# Mac/Linux :
 ./gradlew build
 ```
 
-Une fois terminé, le mod compilé se trouve dans le répertoire `build/libs/`.
+*(Sous Windows, lancez `gradlew.bat build`.)*
+
+Le fichier compilé sera disponible dans `build/libs/AutoPalette-2.0.1+26.3.jar`.
+
+---
+
+## Configuration et stockage
+
+Tous les fichiers persistants sont stockés dans `.minecraft/config/autopalette/` :
+* `config.json` — paramètres, webhook, préférences d'interface, découpeur et surlignage.
+* `images/` — bibliothèque d'images et sous-dossiers (dont ceux créés par le découpeur).
+* `cache/` — métadonnées et grille binaire de l'ArtMap actif (`active_artmap.json`, `active_grid.bin`).
+* `exports/` — listes de matériaux exportées (`.txt` et `.csv`).
 
 ---
 
@@ -80,10 +114,4 @@ Une fois terminé, le mod compilé se trouve dans le répertoire `build/libs/`.
 
 Ce projet est sous licence [Apache License 2.0](LICENSE).
 
-## Contribuer et soutenir
-
-Les contributions, rapports de bugs et pull requests sont bienvenus. Si vous rencontrez un bug ou avez une suggestion, ouvrez une issue dans l'onglet Issues ci-dessus.
-
----
-
-*Avertissement : c'est un mod utilitaire côté client. Vérifiez les règles de votre serveur concernant l'automatisation avant de l'utiliser sur des réseaux multijoueurs publics.*
+*Avertissement : Ce mod est un utilitaire côté client. Veuillez vérifier les règles de votre serveur concernant l'automatisation avant de l'utiliser en multijoueur.*

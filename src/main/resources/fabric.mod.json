@@ -10,7 +10,7 @@
   "contact": {
     "homepage": "https://modrinth.com/mod/autopalette"
   },
-  "license": "Apache-2.0 AND MIT",
+  "license": "Apache-2.0",
   "icon": "assets/autopalette/icon.png",
   "environment": "client",
   "entrypoints": {

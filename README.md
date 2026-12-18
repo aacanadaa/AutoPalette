@@ -112,6 +112,6 @@ All persistent files live under `.minecraft/config/autopalette/`:
 
 ## License
 
-This project is licensed under the [Apache License 2.0](LICENSE) (Minecraft 26.2+ port changes under [MIT](LICENSE-NeonDev-MIT)). See [NOTICE](NOTICE) for details.
+This project is licensed under the [Apache License 2.0](LICENSE).
 
 *Disclaimer: This is a client-side utility mod. Please check your server's rules regarding automation before using it on public multiplayer networks.*
