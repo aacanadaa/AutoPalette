@@ -458,7 +458,7 @@ public final class ArtMapCache {
             this.materialsList.add(new MaterialEntry("Feather", "minecraft:feather", feathersTotal, 0xFF77EEFF));
         }
         if (coalTotal > 0) {
-            this.materialsList.add(new MaterialEntry("Coal/Charcoal", "minecraft:coal", coalTotal, 0xFFCCCCCC));
+            this.materialsList.add(new MaterialEntry("Coal", "minecraft:coal", coalTotal, 0xFFCCCCCC));
         }
         if (syncHighlighter) {
             List<String> ids = new ArrayList<>();

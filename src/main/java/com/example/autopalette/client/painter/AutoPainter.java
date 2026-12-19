@@ -377,7 +377,7 @@ public class AutoPainter {
                 return i;
             }
         }
-        // Fallback interchangeable items (coal/charcoal, white_dye/bone_meal)
+        // Fallback interchangeable items (white_dye/bone_meal)
         for (int i = 0; i < 36; i++) {
             ItemStack stack = this.client.player.getInventory().getItem(i);
             if (stack.isEmpty()) continue;

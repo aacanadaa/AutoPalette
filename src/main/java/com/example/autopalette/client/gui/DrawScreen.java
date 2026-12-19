@@ -116,7 +116,7 @@ public class DrawScreen extends ScaledPanelScreen {
     private boolean lastPainterPaused = false;
 
     public DrawScreen() {
-        super(Component.literal("AutoPalette v2.0.1"), PANEL_W, PANEL_H);
+        super(Component.literal("AutoPalette v2.0.2"), PANEL_W, PANEL_H);
         ArtMapCache.INSTANCE.ensureLoadedFromDisk();
     }
 

@@ -35,7 +35,7 @@
 
 - 从 `.minecraft/config/autopalette/images/`（含子文件夹）加载 PNG、JPG、BMP、GIF 图片，或通过 Upload 按钮直接导入文件。
 - 提供 19 种抖动与配色模式（最近色、Floyd-Steinberg、Atkinson、Jarvis-Judice-Ninke、Stucki、Burkes、Sierra、Bayer、半色调、噪点），可调强度、色彩度量（`RGB`、`Redmean`、`CIELAB`）、颜色上限（`All`、`32`、`16`、`8`）、仅限染料模式，以及 `32x32` / `64x64` / `128x128` 画布（`Fit`、`Fill`、`Stretch`）。
-- 对比背包统计所需材料、筛选缺失项、导出为 TXT 或 CSV，并在箱子和背包中高亮所需物品（点击单个材料可单独高亮该项）。煤炭与木炭、白色染料与骨粉互通。
+- 对比背包统计所需材料、筛选缺失项、导出为 TXT 或 CSV，并在箱子和背包中高亮所需物品（点击单个材料可单独高亮该项）。白色染料与骨粉互通；木炭（深棕色染料）与煤炭（加深工具）分开统计。
 - 将大图分割为多画布拼图（最大 10x10），保存到子文件夹并附带 `layout.txt` 布局参考。
 - 绘制支持暂停/继续、多种绘制顺序（`Snake`、`Row by Row`、`Column by Column`、`Color-Optimized`）、跳过已匹配的像素、可选校验遍数及 `/artmap save` 自动保存。
 - 已加载的图片、设置和高亮状态会在关闭界面和重启游戏后保留，直到更换图片或点击 Clear ArtMap。

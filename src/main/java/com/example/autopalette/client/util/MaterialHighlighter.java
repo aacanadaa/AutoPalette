@@ -80,22 +80,14 @@ public class MaterialHighlighter {
             neededItemIds.add("minecraft:bone_meal");
         } else if (itemId.equals("minecraft:bone_meal")) {
             neededItemIds.add("minecraft:white_dye");
-        } else if (itemId.equals("minecraft:coal")) {
-            neededItemIds.add("minecraft:charcoal");
-        } else if (itemId.equals("minecraft:charcoal")) {
-            neededItemIds.add("minecraft:coal");
         }
     }
 
     public static boolean matchesItem(String candidateId, String targetId) {
         if (candidateId == null || targetId == null || targetId.isEmpty()) return false;
         if (candidateId.equals(targetId)) return true;
-        if ((targetId.equals("minecraft:white_dye") && candidateId.equals("minecraft:bone_meal"))
-                || (targetId.equals("minecraft:bone_meal") && candidateId.equals("minecraft:white_dye"))) {
-            return true;
-        }
-        return (targetId.equals("minecraft:coal") && candidateId.equals("minecraft:charcoal"))
-                || (targetId.equals("minecraft:charcoal") && candidateId.equals("minecraft:coal"));
+        return (targetId.equals("minecraft:white_dye") && candidateId.equals("minecraft:bone_meal"))
+                || (targetId.equals("minecraft:bone_meal") && candidateId.equals("minecraft:white_dye"));
     }
 
     public static boolean isNeeded(String itemId) {
