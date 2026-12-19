@@ -35,7 +35,7 @@ Press `H` (rebindable in Controls) to load an image, preview how it maps to Mine
 
 - Load PNG, JPG, BMP, or GIF images from `.minecraft/config/autopalette/images/` (including subfolders) or import files directly with the Upload button.
 - Pick from 19 dithering and color-matching modes (nearest color, Floyd-Steinberg, Atkinson, Jarvis-Judice-Ninke, Stucki, Burkes, Sierra, Bayer, halftone, and noise) with adjustable strength, color metric (`RGB`, `Redmean`, `CIELAB`), color limits (`All`, `32`, `16`, `8`), dyes-only mode, and `32x32` / `64x64` / `128x128` canvases (`Fit`, `Fill`, `Stretch`).
-- Track required materials against your inventory, filter to missing items, export lists to TXT or CSV, and highlight needed items in chests and inventories (click a material to focus just that item). White dye and bone meal are treated interchangeably; charcoal (dark brown dye) and coal (darkening tool) are tracked separately.
+- Track required materials against your inventory, filter to missing items, export lists to TXT or CSV, and highlight needed items in chests and inventories (click a material to focus just that item). Coal/charcoal and white dye/bone meal are treated interchangeably.
 - Split large images into multi-canvas murals (up to 10x10) saved into a subfolder with a `layout.txt` reference.
 - Paint with pause/resume, configurable paint order (`Snake`, `Row by Row`, `Column by Column`, `Color-Optimized`), skipping of pixels that already match, optional verify passes, and `/artmap save` auto-save.
 - Keeps your loaded image, settings, and highlight state cached across GUI closes and restarts until you change images or click Clear ArtMap.
