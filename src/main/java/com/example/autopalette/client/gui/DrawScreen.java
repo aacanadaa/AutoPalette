@@ -2,6 +2,9 @@
    MIT terms: LICENSE-NeonDev-MIT; original work: Apache 2.0. */
 package com.example.autopalette.client.gui;
 
+import com.example.autopalette.client.automation.ArtTitleFormatter;
+import com.example.autopalette.client.automation.BatchAutomationManager;
+import com.example.autopalette.client.automation.ContainerPicker;
 import com.example.autopalette.client.config.AutoPaletteConfig;
 import com.example.autopalette.client.painter.AutoPainter;
 import com.example.autopalette.client.palette.DitherEngine;
@@ -53,6 +56,11 @@ public class DrawScreen extends ScaledPanelScreen {
     private static final int MAT_ROWS = 7;
     private static final int MAT_PAGE_SIZE = MAT_COLS * MAT_ROWS;
 
+    private static final int AUTO_BOX_Y = 115;
+    private static final int AUTO_BOX_H = 49;
+    private static final int AUTO_ROW_H = 15;
+    private static final int AUTO_VISIBLE_ROWS = 3;
+
     private static final int RIGHT_X = 330;
     private static final int RIGHT_W = 130;
 
@@ -66,11 +74,13 @@ public class DrawScreen extends ScaledPanelScreen {
     private Path currentFolder;
     private boolean showDitherPicker = false;
     private int ditherPickerScroll = 0;
+    private int autoContainerScroll = 0;
 
     // Dynamic widgets
     private Button thumbToggleBtn;
     private Button settingsTabBtn;
     private Button materialsTabBtn;
+    private Button autoTabBtn;
 
     // Settings tab widgets
     private Button ditherPrevBtn;
@@ -82,6 +92,7 @@ public class DrawScreen extends ScaledPanelScreen {
     private Button canvasSizeBtn;
     private Button imageFitBtn;
     private Button orderBtn;
+    private Button flowBtn;
     private Button maxColorsBtn;
     private Button dyesOnlyBtn;
     private Button delayMinusBtn;
@@ -93,8 +104,22 @@ public class DrawScreen extends ScaledPanelScreen {
 
     // Materials tab widgets
     private Button matFilterBtn;
+    private Button matInfBtn;
     private Button matHighlightBtn;
     private Button matExportBtn;
+
+    // Auto tab widgets
+    private Button autoInfBtn;
+    private Button autoOffhandBtn;
+    private Button autoTitleBtn;
+    private EditBox autoTitleCustomBox;
+    private Button pickSupplyBtn;
+    private Button pickOutputBtn;
+    private Button noLookBtn;
+    private Button useFolderBtn;
+    private Button resetBatchBtn;
+    private Button clearContainersBtn;
+    private Button startBatchBtn;
 
     // Right column & bottom bar widgets
     private Button previewToggleBtn;
@@ -112,11 +137,11 @@ public class DrawScreen extends ScaledPanelScreen {
     private ArtMapCache.MaterialEntry hoveredMaterial = null;
     private int hoveredHaveCount = 0;
 
-    private boolean lastPainterActive = false;
-    private boolean lastPainterPaused = false;
+    private boolean lastBusy = false;
+    private boolean lastPaused = false;
 
     public DrawScreen() {
-        super(Component.literal("AutoPalette v2.0.2"), PANEL_W, PANEL_H);
+        super(Component.literal("AutoPalette Turbo v2.0.4"), PANEL_W, PANEL_H);
         ArtMapCache.INSTANCE.ensureLoadedFromDisk();
     }
 
@@ -158,21 +183,29 @@ public class DrawScreen extends ScaledPanelScreen {
                 ImageFileHelper.openFolderInOs(this.currentFolder))
                 .bounds(LEFT_X + 101, 22, 39, 17).build());
 
-        // === Center Column: Tabs ===
+        // === Center Column: Tabs (Settings | Mats | Auto) ===
         int cx = CENTER_X;
         this.settingsTabBtn = this.addRenderableWidget(Button.builder(Component.literal("Settings"), b -> {
             cfg.activeTab = 0;
             cfg.save();
             this.showDitherPicker = false;
             this.updateVisibility();
-        }).bounds(cx, 22, 81, 17).build());
+        }).bounds(cx, 22, 53, 17).build());
 
-        this.materialsTabBtn = this.addRenderableWidget(Button.builder(Component.literal("Materials"), b -> {
+        this.materialsTabBtn = this.addRenderableWidget(Button.builder(Component.literal("Mats"), b -> {
             cfg.activeTab = 1;
             cfg.save();
             this.showDitherPicker = false;
             this.updateVisibility();
-        }).bounds(cx + 85, 22, 81, 17).build());
+        }).bounds(cx + 56, 22, 55, 17).build());
+
+        this.autoTabBtn = this.addRenderableWidget(Button.builder(Component.literal("Auto"), b -> {
+            cfg.activeTab = 2;
+            cfg.save();
+            this.showDitherPicker = false;
+            this.updateAllLabels();
+            this.updateVisibility();
+        }).bounds(cx + 114, 22, 52, 17).build());
 
         // === Settings Tab ===
         this.ditherPrevBtn = this.addRenderableWidget(Button.builder(Component.literal("<"), b -> {
@@ -233,7 +266,13 @@ public class DrawScreen extends ScaledPanelScreen {
             cfg.paintOrderIndex = (cfg.paintOrderIndex + 1) % ArtMapCache.PAINT_ORDERS.length;
             cfg.save();
             this.updateAllLabels();
-        }).bounds(cx, 102, CENTER_W, 18).build());
+        }).bounds(cx, 102, 96, 18).build());
+
+        this.flowBtn = this.addRenderableWidget(Button.builder(Component.empty(), b -> {
+            cfg.turboFlowLines = !cfg.turboFlowLines;
+            cfg.save();
+            this.updateAllLabels();
+        }).bounds(cx + 99, 102, 67, 18).build());
 
         this.maxColorsBtn = this.addRenderableWidget(Button.builder(Component.empty(), b -> {
             cfg.maxColorsIndex = (cfg.maxColorsIndex + 1) % ArtMapCache.COLOR_LIMITS.length;
@@ -251,24 +290,26 @@ public class DrawScreen extends ScaledPanelScreen {
         }).bounds(cx + 85, 122, 81, 18).build());
 
         this.delayMinusBtn = this.addRenderableWidget(Button.builder(Component.literal("-"), b -> {
-            if (cfg.drawDelayTicks > 0) {
-                cfg.drawDelayTicks--;
-                cfg.save();
-            }
-        }).bounds(cx, 142, 16, 18).build());
+            cfg.stepSpeedFaster();
+            this.updateAllLabels();
+            this.updateVisibility();
+        }).bounds(cx, 142, 14, 18).build());
 
         this.delayPlusBtn = this.addRenderableWidget(Button.builder(Component.literal("+"), b -> {
-            if (cfg.drawDelayTicks < 20) {
-                cfg.drawDelayTicks++;
-                cfg.save();
-            }
-        }).bounds(cx + 44, 142, 16, 18).build());
+            cfg.stepSpeedSlower();
+            this.updateAllLabels();
+            this.updateVisibility();
+        }).bounds(cx + 50, 142, 14, 18).build());
 
         this.smoothCamBtn = this.addRenderableWidget(Button.builder(Component.empty(), b -> {
-            cfg.smoothCam = !cfg.smoothCam;
+            if (cfg.isTurboMode()) {
+                cfg.turboBucketFill = !cfg.turboBucketFill;
+            } else {
+                cfg.smoothCam = !cfg.smoothCam;
+            }
             cfg.save();
             this.updateAllLabels();
-        }).bounds(cx + 64, 142, 49, 18).build());
+        }).bounds(cx + 66, 142, 48, 18).build());
 
         this.verifyBtn = this.addRenderableWidget(Button.builder(Component.empty(), b -> {
             cfg.autoVerify = !cfg.autoVerify;
@@ -284,7 +325,7 @@ public class DrawScreen extends ScaledPanelScreen {
 
         this.autoSaveBox = new EditBox(this.font, cx + 58, 162, 108, 18, Component.literal("Save Name"));
         this.autoSaveBox.setMaxLength(32);
-        this.autoSaveBox.setHint(Component.literal("artmap name"));
+        this.autoSaveBox.setHint(Component.literal(cfg.autoTitleEnabled ? "auto-title ON" : "artmap name"));
         this.autoSaveBox.setValue(cfg.saveName);
         this.autoSaveBox.setResponder(val -> {
             cfg.saveName = val;
@@ -298,13 +339,103 @@ public class DrawScreen extends ScaledPanelScreen {
             cfg.save();
             ArtMapCache.INSTANCE.setMaterialScrollOffset(0);
             this.updateAllLabels();
-        }).bounds(cx, 42, 56, 18).build());
+        }).bounds(cx, 42, 42, 18).build());
+
+        this.matInfBtn = this.addRenderableWidget(Button.builder(Component.empty(), b -> {
+            cfg.infinitePaint = !cfg.infinitePaint;
+            cfg.save();
+            ArtMapCache.INSTANCE.setMaterialScrollOffset(0);
+            this.updateAllLabels();
+        }).bounds(cx + 44, 42, 42, 18).build());
 
         this.matHighlightBtn = this.addRenderableWidget(Button.builder(Component.empty(), b -> this.toggleGlobalHighlight())
-                .bounds(cx + 59, 42, 56, 18).build());
+                .bounds(cx + 88, 42, 38, 18).build());
 
-        this.matExportBtn = this.addRenderableWidget(Button.builder(Component.literal("Export"), b -> this.exportMaterials())
-                .bounds(cx + 118, 42, 48, 18).build());
+        this.matExportBtn = this.addRenderableWidget(Button.builder(Component.literal("Exp"), b -> this.exportMaterials())
+                .bounds(cx + 128, 42, 38, 18).build());
+
+        // === Auto Tab ===
+        this.autoInfBtn = this.addRenderableWidget(Button.builder(Component.empty(), b -> {
+            cfg.infinitePaint = !cfg.infinitePaint;
+            cfg.save();
+            this.updateAllLabels();
+        }).bounds(cx, 42, 81, 18).build());
+
+        this.autoOffhandBtn = this.addRenderableWidget(Button.builder(Component.empty(), b -> {
+            cfg.autoOffhandCanvas = !cfg.autoOffhandCanvas;
+            cfg.save();
+            this.updateAllLabels();
+        }).bounds(cx + 85, 42, 81, 18).build());
+
+        this.autoTitleBtn = this.addRenderableWidget(Button.builder(Component.empty(), b -> {
+            cfg.autoTitleEnabled = !cfg.autoTitleEnabled;
+            cfg.save();
+            this.autoSaveBox.setHint(Component.literal(cfg.autoTitleEnabled ? "auto-title ON" : "artmap name"));
+            this.updateAllLabels();
+        }).bounds(cx, 62, 62, 18).build());
+
+        this.autoTitleCustomBox = new EditBox(this.font, cx + 65, 62, 101, 18, Component.literal("Custom Word"));
+        this.autoTitleCustomBox.setMaxLength(20);
+        this.autoTitleCustomBox.setHint(Component.literal("customword"));
+        this.autoTitleCustomBox.setValue(cfg.autoTitleCustomWord);
+        this.autoTitleCustomBox.setResponder(val -> {
+            cfg.autoTitleCustomWord = val;
+            cfg.save();
+        });
+        this.addRenderableWidget(this.autoTitleCustomBox);
+
+        this.pickSupplyBtn = this.addRenderableWidget(Button.builder(Component.literal("+Supply"), b -> {
+            cfg.save();
+            ContainerPicker.INSTANCE.startPicking(ContainerPicker.PickMode.SUPPLY);
+            this.onClose();
+        }).bounds(cx, 94, 54, 18).build());
+
+        this.pickOutputBtn = this.addRenderableWidget(Button.builder(Component.literal("SetOut"), b -> {
+            cfg.save();
+            ContainerPicker.INSTANCE.startPicking(ContainerPicker.PickMode.OUTPUT);
+            this.onClose();
+        }).bounds(cx + 57, 94, 50, 18).build());
+
+        this.noLookBtn = this.addRenderableWidget(Button.builder(Component.empty(), b -> {
+            cfg.openContainersNoLook = !cfg.openContainersNoLook;
+            cfg.save();
+            this.updateAllLabels();
+        }).bounds(cx + 110, 94, 56, 18).build());
+
+        this.useFolderBtn = this.addRenderableWidget(Button.builder(Component.literal("Use Folder"), b -> {
+            String rel = ImageFileHelper.toRelativeString(AutoPaletteConfig.getImagesDir(), this.currentFolder);
+            cfg.batchFolderRelative = rel;
+            cfg.batchStartIndex = 0;
+            cfg.save();
+            int count = ImageFileHelper.listImagesInFolder(this.currentFolder).size();
+            ArtMapCache.INSTANCE.setNotice("Batch folder: " + count + " images", 0xFF66FF88);
+            this.updateAllLabels();
+            this.updateVisibility();
+        }).bounds(cx, 167, 74, 18).build());
+
+        this.resetBatchBtn = this.addRenderableWidget(Button.builder(Component.literal("Idx #1"), b -> {
+            cfg.batchStartIndex = 0;
+            cfg.save();
+            ArtMapCache.INSTANCE.setNotice("Batch index reset to #1.", 0xFFFFDD66);
+            this.updateAllLabels();
+        }).bounds(cx + 77, 167, 44, 18).build());
+
+        this.clearContainersBtn = this.addRenderableWidget(Button.builder(Component.literal("ClrBox"), b -> {
+            cfg.supplyContainers.clear();
+            cfg.outputContainer = null;
+            cfg.save();
+            this.autoContainerScroll = 0;
+            ArtMapCache.INSTANCE.setNotice("Cleared bound containers.", 0xFFFFCC66);
+            this.updateAllLabels();
+        }).bounds(cx + 124, 167, 42, 18).build());
+
+        this.startBatchBtn = this.addRenderableWidget(Button.builder(Component.empty(), b -> {
+            Path folder = ImageFileHelper.resolveSafeSubfolder(AutoPaletteConfig.getImagesDir(), cfg.batchFolderRelative);
+            cfg.save();
+            if (BatchAutomationManager.INSTANCE.startFolderBatch(folder)) {
+                this.onClose();
+            }
+        }).bounds(cx, 202, 166, 19).build());
 
         // === Right Column: Preview & Controls ===
         this.previewToggleBtn = this.addRenderableWidget(Button.builder(Component.empty(), b -> {
@@ -317,16 +448,32 @@ public class DrawScreen extends ScaledPanelScreen {
             if (ArtMapCache.INSTANCE.hasActiveArtMap()) {
                 cfg.saveName = this.autoSaveBox.getValue();
                 cfg.save();
+                boolean useAutoFlow = cfg.autoOffhandCanvas
+                        || !cfg.supplyContainers.isEmpty()
+                        || cfg.outputContainer != null;
+                if (useAutoFlow && ArtMapCache.INSTANCE.getSelectedImagePath() != null) {
+                    if (BatchAutomationManager.INSTANCE.startSingleAutomated(ArtMapCache.INSTANCE.getSelectedImagePath())) {
+                        this.onClose();
+                    }
+                    return;
+                }
                 DitherEngine.DitheringMode mode = DitherEngine.DitheringMode.byId(cfg.ditheringModeId);
+                String saveTitle = cfg.autoTitleEnabled
+                        ? ArtTitleFormatter.buildTitle(ArtMapCache.INSTANCE.getSelectedImageName(), cfg.autoTitleCustomWord, null)
+                        : cfg.saveName;
                 AutoPainter.INSTANCE.startPainting(
                         ArtMapCache.INSTANCE.getMappedGrid(),
+                        cfg.speedMode,
                         cfg.drawDelayTicks,
+                        cfg.turboClicksPerTick,
+                        cfg.turboFlowLines,
+                        cfg.turboBucketFill,
                         cfg.smoothCam,
                         cfg.rotationSpeed,
                         ArtMapCache.PAINT_ORDERS[cfg.paintOrderIndex],
                         cfg.autoVerify,
                         cfg.autoSave,
-                        cfg.saveName,
+                        saveTitle,
                         ArtMapCache.INSTANCE.getSelectedImageName(),
                         mode.displayName
                 );
@@ -339,12 +486,20 @@ public class DrawScreen extends ScaledPanelScreen {
         }).bounds(RIGHT_X, 191, RIGHT_W, 17).build());
 
         this.pauseBtn = this.addRenderableWidget(Button.builder(Component.literal("Pause"), b -> {
-            AutoPainter.INSTANCE.togglePause();
+            if (BatchAutomationManager.INSTANCE.isActive()) {
+                BatchAutomationManager.INSTANCE.togglePause();
+            } else {
+                AutoPainter.INSTANCE.togglePause();
+            }
             this.updateAllLabels();
         }).bounds(RIGHT_X, 191, 66, 17).build());
 
         this.stopBtn = this.addRenderableWidget(Button.builder(Component.literal("Stop"), b -> {
-            AutoPainter.INSTANCE.stopPaintingByUser();
+            if (BatchAutomationManager.INSTANCE.isActive()) {
+                BatchAutomationManager.INSTANCE.stopByUser();
+            } else {
+                AutoPainter.INSTANCE.stopPaintingByUser();
+            }
             this.updateVisibility();
             this.updateAllLabels();
         }).bounds(RIGHT_X + 70, 191, 60, 17).build());
@@ -371,8 +526,10 @@ public class DrawScreen extends ScaledPanelScreen {
         this.addRenderableWidget(Button.builder(Component.literal("Close (Cached)"), b -> this.onClose())
                 .bounds(334, barY, 126, 18).build());
 
-        this.lastPainterActive = AutoPainter.INSTANCE.isActive();
-        this.lastPainterPaused = AutoPainter.INSTANCE.isPaused();
+        this.lastBusy = BatchAutomationManager.INSTANCE.isActive() || AutoPainter.INSTANCE.isActive();
+        this.lastPaused = BatchAutomationManager.INSTANCE.isActive()
+                ? BatchAutomationManager.INSTANCE.isPaused()
+                : AutoPainter.INSTANCE.isPaused();
         this.updateAllLabels();
         this.updateVisibility();
     }
@@ -506,15 +663,31 @@ public class DrawScreen extends ScaledPanelScreen {
         int sz = ArtMapCache.CANVAS_SIZES[cfg.canvasSizeIndex];
         this.canvasSizeBtn.setMessage(Component.literal("Size: " + sz + "x" + sz));
         this.imageFitBtn.setMessage(Component.literal("Fit: " + ArtMapCache.IMAGE_FITS[cfg.imageFitIndex]));
-        this.orderBtn.setMessage(Component.literal("Order: " + ArtMapCache.PAINT_ORDERS[cfg.paintOrderIndex]));
+        String orderName = ArtMapCache.PAINT_ORDERS[cfg.paintOrderIndex];
+        String shortOrder = switch (orderName) {
+            case "Turbo-Optimized" -> "Turbo";
+            case "Color-Optimized" -> "Color";
+            case "Snake" -> "Snake";
+            case "Row by Row (L to R)" -> "Row L→R";
+            case "Row by Row (R to L)" -> "Row R→L";
+            case "Column by Column" -> "Cols";
+            default -> orderName;
+        };
+        this.orderBtn.setMessage(Component.literal("Order: " + shortOrder));
+        this.flowBtn.setMessage(Component.literal("Flow: " + (cfg.turboFlowLines ? "§aON" : "§7OFF")));
         int limit = ArtMapCache.COLOR_LIMITS[cfg.maxColorsIndex];
         this.maxColorsBtn.setMessage(Component.literal("Colors: " + (limit == -1 ? "All" : String.valueOf(limit))));
         this.dyesOnlyBtn.setMessage(Component.literal("Dyes: " + (cfg.dyesOnly ? "§aON" : "§7OFF")));
-        this.smoothCamBtn.setMessage(Component.literal("Cam:" + (cfg.smoothCam ? "§aON" : "§7OFF")));
+        if (cfg.isTurboMode()) {
+            this.smoothCamBtn.setMessage(Component.literal("Bkt:" + (cfg.turboBucketFill ? "§aON" : "§7OFF")));
+        } else {
+            this.smoothCamBtn.setMessage(Component.literal("Cam:" + (cfg.smoothCam ? "§aON" : "§7OFF")));
+        }
         this.verifyBtn.setMessage(Component.literal("Vfy:" + (cfg.autoVerify ? "§aON" : "§7OFF")));
         this.autoSaveBtn.setMessage(Component.literal("Save:" + (cfg.autoSave ? "§aON" : "§7OFF")));
 
-        this.matFilterBtn.setMessage(Component.literal(cfg.materialsMissingOnly ? "§eMissing" : "All"));
+        this.matFilterBtn.setMessage(Component.literal(cfg.materialsMissingOnly ? "§eMiss" : "All"));
+        this.matInfBtn.setMessage(Component.literal("1x:" + (cfg.infinitePaint ? "§aON" : "§7OFF")));
         String hlLabel;
         if (!MaterialHighlighter.isActive()) {
             hlLabel = "Highlight: §7OFF";
@@ -523,29 +696,42 @@ public class DrawScreen extends ScaledPanelScreen {
         } else {
             hlLabel = "Highlight: §aALL";
         }
-        this.matHighlightBtn.setMessage(Component.literal(MaterialHighlighter.isActive() ? (MaterialHighlighter.isFocusMode() ? "§61 Focus" : "§aHL: ON") : "HL: OFF"));
+        this.matHighlightBtn.setMessage(Component.literal(MaterialHighlighter.isActive() ? (MaterialHighlighter.isFocusMode() ? "§61F" : "§aHL") : "HL"));
         this.globalHighlightBtn.setMessage(Component.literal(hlLabel));
+
+        this.autoInfBtn.setMessage(Component.literal("Inf 1x: " + (cfg.infinitePaint ? "§aON" : "§7OFF")));
+        this.autoOffhandBtn.setMessage(Component.literal("Offhand: " + (cfg.autoOffhandCanvas ? "§aON" : "§7OFF")));
+        this.autoTitleBtn.setMessage(Component.literal("Title: " + (cfg.autoTitleEnabled ? "§aON" : "§7OFF")));
+        this.noLookBtn.setMessage(Component.literal(cfg.openContainersNoLook ? "§aNoLook" : "§7Look"));
+        int folderCount = this.getBatchFolderImageCount(cfg);
+        this.startBatchBtn.setMessage(Component.literal("START FOLDER BATCH (" + folderCount + ")"));
+        this.resetBatchBtn.setMessage(Component.literal("Idx #" + (cfg.batchStartIndex + 1)));
 
         this.previewToggleBtn.setMessage(Component.literal(cfg.showMappedPreview ? "Preview: §bMapped" : "Preview: §eOriginal"));
         this.webhookBtn.setMessage(Component.literal("Webhook " + (cfg.isWebhookConfigured() ? "§a●" : "§7○")));
 
         if (this.pauseBtn != null) {
-            this.pauseBtn.setMessage(Component.literal(AutoPainter.INSTANCE.isPaused() ? "§aResume" : "§ePause"));
+            boolean paused = BatchAutomationManager.INSTANCE.isActive()
+                    ? BatchAutomationManager.INSTANCE.isPaused()
+                    : AutoPainter.INSTANCE.isPaused();
+            this.pauseBtn.setMessage(Component.literal(paused ? "§aResume" : "§ePause"));
         }
 
         int totalMats = ArtMapCache.INSTANCE.getMaterialsList().size();
-        this.materialsTabBtn.setMessage(Component.literal(totalMats > 0 ? "Mats (" + totalMats + ")" : "Materials"));
+        this.materialsTabBtn.setMessage(Component.literal(totalMats > 0 ? "Mats(" + totalMats + ")" : "Mats"));
     }
 
     private void updateVisibility() {
         AutoPaletteConfig cfg = AutoPaletteConfig.get();
         boolean inSettings = cfg.activeTab == 0;
         boolean inMaterials = cfg.activeTab == 1;
+        boolean inAuto = cfg.activeTab == 2;
         boolean enableSettingsWidgets = inSettings && !this.showDitherPicker;
         DitherEngine.DitheringMode mode = DitherEngine.DitheringMode.byId(cfg.ditheringModeId);
 
-        this.settingsTabBtn.active = inMaterials;
-        this.materialsTabBtn.active = inSettings;
+        this.settingsTabBtn.active = !inSettings;
+        this.materialsTabBtn.active = !inMaterials;
+        this.autoTabBtn.active = !inAuto;
 
         this.ditherPrevBtn.visible = inSettings;
         this.ditherPrevBtn.active = enableSettingsWidgets;
@@ -571,6 +757,8 @@ public class DrawScreen extends ScaledPanelScreen {
         this.imageFitBtn.active = enableSettingsWidgets;
         this.orderBtn.visible = inSettings;
         this.orderBtn.active = enableSettingsWidgets;
+        this.flowBtn.visible = inSettings;
+        this.flowBtn.active = enableSettingsWidgets && cfg.isTurboMode();
         this.maxColorsBtn.visible = inSettings;
         this.maxColorsBtn.active = enableSettingsWidgets;
         this.dyesOnlyBtn.visible = inSettings;
@@ -590,29 +778,58 @@ public class DrawScreen extends ScaledPanelScreen {
 
         this.matFilterBtn.visible = inMaterials;
         this.matFilterBtn.active = inMaterials;
+        this.matInfBtn.visible = inMaterials;
+        this.matInfBtn.active = inMaterials;
         this.matHighlightBtn.visible = inMaterials;
         this.matHighlightBtn.active = inMaterials;
         this.matExportBtn.visible = inMaterials;
         this.matExportBtn.active = inMaterials && !ArtMapCache.INSTANCE.getMaterialsList().isEmpty();
 
-        boolean painting = AutoPainter.INSTANCE.isActive();
-        this.drawBtn.visible = !painting;
-        this.drawBtn.active = !painting && ArtMapCache.INSTANCE.hasActiveArtMap();
-        this.pauseBtn.visible = painting;
-        this.pauseBtn.active = painting;
-        this.stopBtn.visible = painting;
-        this.stopBtn.active = painting;
+        boolean busy = BatchAutomationManager.INSTANCE.isActive() || AutoPainter.INSTANCE.isActive();
+        int folderCount = this.getBatchFolderImageCount(cfg);
+
+        this.autoInfBtn.visible = inAuto;
+        this.autoInfBtn.active = inAuto;
+        this.autoOffhandBtn.visible = inAuto;
+        this.autoOffhandBtn.active = inAuto;
+        this.autoTitleBtn.visible = inAuto;
+        this.autoTitleBtn.active = inAuto;
+        this.autoTitleCustomBox.visible = inAuto;
+        this.autoTitleCustomBox.setEditable(inAuto);
+        this.pickSupplyBtn.visible = inAuto;
+        this.pickSupplyBtn.active = inAuto;
+        this.pickOutputBtn.visible = inAuto;
+        this.pickOutputBtn.active = inAuto;
+        this.noLookBtn.visible = inAuto;
+        this.noLookBtn.active = inAuto;
+        this.useFolderBtn.visible = inAuto;
+        this.useFolderBtn.active = inAuto;
+        this.resetBatchBtn.visible = inAuto;
+        this.resetBatchBtn.active = inAuto;
+        this.clearContainersBtn.visible = inAuto;
+        this.clearContainersBtn.active = inAuto;
+        this.startBatchBtn.visible = inAuto;
+        this.startBatchBtn.active = inAuto && !busy && folderCount > 0;
+
+        this.drawBtn.visible = !busy;
+        this.drawBtn.active = !busy && ArtMapCache.INSTANCE.hasActiveArtMap();
+        this.pauseBtn.visible = busy;
+        this.pauseBtn.active = busy;
+        this.stopBtn.visible = busy;
+        this.stopBtn.active = busy;
         this.clearCacheBtn.active = ArtMapCache.INSTANCE.hasActiveArtMap();
     }
 
     @Override
     public void tick() {
         super.tick();
-        boolean active = AutoPainter.INSTANCE.isActive();
-        boolean paused = AutoPainter.INSTANCE.isPaused();
-        if (active != this.lastPainterActive || paused != this.lastPainterPaused) {
-            this.lastPainterActive = active;
-            this.lastPainterPaused = paused;
+        boolean busy = BatchAutomationManager.INSTANCE.isActive() || AutoPainter.INSTANCE.isActive();
+        boolean paused = BatchAutomationManager.INSTANCE.isActive()
+                ? BatchAutomationManager.INSTANCE.isPaused()
+                : AutoPainter.INSTANCE.isPaused();
+        if (busy != this.lastBusy || paused != this.lastPaused) {
+            this.lastBusy = busy;
+            this.lastPaused = paused;
             this.updateAllLabels();
             this.updateVisibility();
         }
@@ -626,7 +843,7 @@ public class DrawScreen extends ScaledPanelScreen {
         context.outline(0, 0, PANEL_W, PANEL_H, 0x55FFFFFF);
         // Header bar
         context.fill(0, 0, PANEL_W, 19, 0x66000000);
-        String titleText = "§f§lAutoPalette";
+        String titleText = "§f§lAutoPalette §dTurbo";
         context.text(this.font, titleText, 8, 6, 0xFFFFFFFF);
         int infoX = 8 + this.font.width(titleText) + 8;
 
@@ -654,8 +871,10 @@ public class DrawScreen extends ScaledPanelScreen {
         this.renderDirectoryBrowser(context, mouseX, mouseY);
         if (cfg.activeTab == 0) {
             this.renderSettingsInfo(context);
-        } else {
+        } else if (cfg.activeTab == 1) {
             this.renderMaterialsGrid(context, mouseX, mouseY);
+        } else {
+            this.renderAutoTab(context, mouseX, mouseY);
         }
         this.renderPreviewAndStatus(context);
 
@@ -670,16 +889,106 @@ public class DrawScreen extends ScaledPanelScreen {
     protected void extractScreenOverlays(GuiGraphicsExtractor context, int screenMouseX, int screenMouseY) {
         AutoPaletteConfig cfg = AutoPaletteConfig.get();
         if (this.hoveredMaterial != null && cfg.activeTab == 1 && !this.showDitherPicker) {
+            int req = this.hoveredMaterial.requiredCount(cfg.infinitePaint);
             int stacks = this.hoveredMaterial.count / 64;
             int rem = this.hoveredMaterial.count % 64;
             boolean focused = MaterialHighlighter.isFocusedItem(this.hoveredMaterial.itemId);
-            List<Component> tip = List.of(
-                    Component.literal("§f" + this.hoveredMaterial.name),
-                    Component.literal("§7Need: §f" + this.hoveredMaterial.count + " §8(" + stacks + "s+" + rem + ")"),
-                    Component.literal((this.hoveredHaveCount >= this.hoveredMaterial.count ? "§a" : (this.hoveredHaveCount > 0 ? "§e" : "§c")) + "Have: " + this.hoveredHaveCount),
-                    Component.literal(focused ? "§6Click to stop focusing" : "§8Click to highlight only this")
-            );
+            List<Component> tip = new ArrayList<>();
+            tip.add(Component.literal("§f" + this.hoveredMaterial.name));
+            if (cfg.infinitePaint) {
+                tip.add(Component.literal("§7Need: §a" + req + " §8(Infinite Paint 1x)"));
+                tip.add(Component.literal("§7Pixels: §f" + this.hoveredMaterial.count));
+            } else {
+                tip.add(Component.literal("§7Need: §f" + req + " §8(" + stacks + "s+" + rem + ")"));
+            }
+            tip.add(Component.literal((this.hoveredHaveCount >= req ? "§a" : (this.hoveredHaveCount > 0 ? "§e" : "§c")) + "Have: " + this.hoveredHaveCount));
+            tip.add(Component.literal(focused ? "§6Click to stop focusing" : "§8Click to highlight only this"));
             context.setComponentTooltipForNextFrame(this.font, tip, screenMouseX, screenMouseY);
+            return;
+        }
+        int localX = this.toLocalMouseX(screenMouseX);
+        int localY = this.toLocalMouseY(screenMouseY);
+        int cx = CENTER_X;
+        if (cfg.activeTab == 0 && !this.showDitherPicker) {
+            if (localX >= cx + 15 && localX <= cx + 49 && localY >= 142 && localY <= 160) {
+                List<Component> tip = List.of(
+                        Component.literal("§dSpeed: §f" + cfg.getSpeedLabel() + " §8(- faster / + slower)"),
+                        Component.literal("§7AUTO: §fProbes server cooldown + flowBrush"),
+                        Component.literal("§7Nx/t: §fMulti-click burst w/ drop guard"),
+                        Component.literal("§7Nt: §fClassic safe tick delay")
+                );
+                context.setComponentTooltipForNextFrame(this.font, tip, screenMouseX, screenMouseY);
+            } else if (localX >= cx + 99 && localX <= cx + 166 && localY >= 102 && localY <= 120) {
+                List<Component> tip = List.of(
+                        Component.literal("§dFlow Lines: " + (cfg.turboFlowLines ? "§aON" : "§7OFF")),
+                        Component.literal("§7Chains 3–128 px per ArtMap right-click"),
+                        Component.literal("§7with zero-stray-line LEFT_CLICK breakers.")
+                );
+                context.setComponentTooltipForNextFrame(this.font, tip, screenMouseX, screenMouseY);
+            } else if (localX >= cx + 66 && localX <= cx + 114 && localY >= 142 && localY <= 160) {
+                if (cfg.isTurboMode()) {
+                    List<Component> tip = List.of(
+                            Component.literal("§dBucket Pre-Fill: " + (cfg.turboBucketFill ? "§aON" : "§7OFF")),
+                            Component.literal("§7Fills largest blank/uniform region in"),
+                            Component.literal("§71 click if you carry a bucket."),
+                            Component.literal("§8Safely restores your offhand item.")
+                    );
+                    context.setComponentTooltipForNextFrame(this.font, tip, screenMouseX, screenMouseY);
+                } else {
+                    List<Component> tip = List.of(
+                            Component.literal("§fSmooth Camera: " + (cfg.smoothCam ? "§aON" : "§7OFF")),
+                            Component.literal("§7Gradually turns camera in Delay mode.")
+                    );
+                    context.setComponentTooltipForNextFrame(this.font, tip, screenMouseX, screenMouseY);
+                }
+            }
+            return;
+        }
+        if (cfg.activeTab == 2) {
+            if (localX >= cx && localX <= cx + 81 && localY >= 42 && localY <= 60) {
+                context.setComponentTooltipForNextFrame(this.font, List.of(
+                        Component.literal("§dInfinite Paint (1x): " + (cfg.infinitePaint ? "§aON" : "§7OFF")),
+                        Component.literal("§7Only pulls & requires 1 item per color"),
+                        Component.literal("§7(splits 1 item out of full stacks).")
+                ), screenMouseX, screenMouseY);
+            } else if (localX >= cx + 85 && localX <= cx + 166 && localY >= 42 && localY <= 60) {
+                context.setComponentTooltipForNextFrame(this.font, List.of(
+                        Component.literal("§dOffhand Blank Canvas: " + (cfg.autoOffhandCanvas ? "§aON" : "§7OFF")),
+                        Component.literal("§7Swaps blank canvas from offhand to"),
+                        Component.literal("§7place on empty easel (non-shift click)."),
+                        Component.literal("§8Returns remaining stack to offhand.")
+                ), screenMouseX, screenMouseY);
+            } else if (localX >= cx && localX <= cx + 62 && localY >= 62 && localY <= 80) {
+                context.setComponentTooltipForNextFrame(this.font, List.of(
+                        Component.literal("§dAuto Title: " + (cfg.autoTitleEnabled ? "§aON" : "§7OFF")),
+                        Component.literal("§7Saves as <file>_<customword>, keeping"),
+                        Component.literal("§7r1_c2 prefixes (ArtMap 3–16 chars).")
+                ), screenMouseX, screenMouseY);
+            } else if (localX >= cx && localX <= cx + 54 && localY >= 94 && localY <= 112) {
+                context.setComponentTooltipForNextFrame(this.font, List.of(
+                        Component.literal("§aBind Supply Containers"),
+                        Component.literal("§7Right-click chests/barrels/shulkers"),
+                        Component.literal("§7in-world to toggle. Press §fH §7when done.")
+                ), screenMouseX, screenMouseY);
+            } else if (localX >= cx + 57 && localX <= cx + 107 && localY >= 94 && localY <= 112) {
+                context.setComponentTooltipForNextFrame(this.font, List.of(
+                        Component.literal("§eSet Output Container"),
+                        Component.literal("§7Deposits newly finished map art"),
+                        Component.literal("§7after each saved painting.")
+                ), screenMouseX, screenMouseY);
+            } else if (localX >= cx + 110 && localX <= cx + 166 && localY >= 94 && localY <= 112) {
+                context.setComponentTooltipForNextFrame(this.font, List.of(
+                        Component.literal("§dNo-Look Open: " + (cfg.openContainersNoLook ? "§aON" : "§7OFF")),
+                        Component.literal("§7ON: opens containers without rotating."),
+                        Component.literal("§8OFF: rotates to look (strict anti-cheat).")
+                ), screenMouseX, screenMouseY);
+            } else if (localX >= cx && localX <= cx + 74 && localY >= 167 && localY <= 185) {
+                context.setComponentTooltipForNextFrame(this.font, List.of(
+                        Component.literal("§fUse Current Folder"),
+                        Component.literal("§7Binds the folder shown on the left"),
+                        Component.literal("§7and sorts tiles naturally (r1_c2 < r1_c10).")
+                ), screenMouseX, screenMouseY);
+            }
         }
     }
 
@@ -766,10 +1075,10 @@ public class DrawScreen extends ScaledPanelScreen {
         String strLabel = mode.supportsStrength ? cfg.ditheringStrengthPercent + "%" : "—";
         context.centeredText(this.font, strLabel, cx + 36, 67, mode.supportsStrength ? 0xFFFFDD66 : 0xFF888888);
 
-        // Delay readout box
-        context.fill(cx + 18, 142, cx + 42, 160, 0x52000000);
-        context.outline(cx + 18, 142, 24, 18, 0x38FFFFFF);
-        context.centeredText(this.font, cfg.drawDelayTicks + "t", cx + 30, 147, 0xFF66FF88);
+        // Speed / Delay readout box
+        context.fill(cx + 15, 142, cx + 49, 160, 0x52000000);
+        context.outline(cx + 15, 142, 34, 18, 0x38FFFFFF);
+        context.centeredText(this.font, cfg.getSpeedLabel(), cx + 32, 147, cfg.isTurboMode() ? 0xFFEE77FF : 0xFF66FF88);
 
         // Active cached artmap info card
         int iy = 185;
@@ -781,7 +1090,13 @@ public class DrawScreen extends ScaledPanelScreen {
             String dims = ArtMapCache.INSTANCE.getCachedSourceWidth() + "x" + ArtMapCache.INSTANCE.getCachedSourceHeight()
                     + " · " + ArtMapCache.INSTANCE.getUniqueColorCount() + " shades";
             context.text(this.font, dims, cx + 5, iy + 16, 0xFFCCCCCC);
-            context.text(this.font, mode.category.label + " · cached", cx + 5, iy + 27, 0xFFAAAAAA);
+            if (cfg.autoTitleEnabled) {
+                String sampleName = ArtMapCache.INSTANCE.getSelectedImageName();
+                String titlePreview = ArtTitleFormatter.buildTitle(sampleName, cfg.autoTitleCustomWord, null);
+                context.text(this.font, this.trimToWidth("Title: §a" + titlePreview, CENTER_W - 10), cx + 5, iy + 27, 0xFF88FFAA);
+            } else {
+                context.text(this.font, mode.category.label + " · cached", cx + 5, iy + 27, 0xFFAAAAAA);
+            }
         } else {
             context.centeredText(this.font, "No image selected", cx + CENTER_W / 2, iy + 10, 0xFFBBBBBB);
             context.centeredText(this.font, "Pick or click Upload", cx + CENTER_W / 2, iy + 22, 0xFF888888);
@@ -797,7 +1112,8 @@ public class DrawScreen extends ScaledPanelScreen {
         int readyCount = 0;
         for (ArtMapCache.MaterialEntry entry : all) {
             int have = ArtMapCache.countInPlayerInventory(entry.itemId);
-            if (have >= entry.count) {
+            int req = entry.requiredCount(cfg.infinitePaint);
+            if (have >= req) {
                 readyCount++;
             } else if (cfg.materialsMissingOnly) {
                 this.displayedMaterials.add(entry);
@@ -820,7 +1136,8 @@ public class DrawScreen extends ScaledPanelScreen {
         }
         if (this.displayedMaterials.isEmpty()) {
             context.centeredText(this.font, "§aAll materials ready!", cx + (CENTER_W - 6) / 2, gy + 68, 0xFF66FF88);
-            context.text(this.font, all.size() + " items · all ready!", cx + 2, gy + MAT_GRID_H + 4, 0xFF66FF88);
+            String doneSummary = all.size() + " items · all ready!" + (cfg.infinitePaint ? " · 1x" : "");
+            context.text(this.font, this.trimToWidth(doneSummary, CENTER_W), cx + 2, gy + MAT_GRID_H + 4, 0xFF66FF88);
             return;
         }
 
@@ -839,7 +1156,8 @@ public class DrawScreen extends ScaledPanelScreen {
 
             ArtMapCache.MaterialEntry entry = this.displayedMaterials.get(idx);
             int have = ArtMapCache.countInPlayerInventory(entry.itemId);
-            boolean enough = have >= entry.count;
+            int req = entry.requiredCount(cfg.infinitePaint);
+            boolean enough = have >= req;
             boolean focused = MaterialHighlighter.isFocusedItem(entry.itemId);
             boolean highlighted = MaterialHighlighter.shouldHighlight(entry.itemId);
             boolean hover = mouseX >= cellX && mouseX < cellX + MAT_CELL_W && mouseY >= cellY && mouseY < cellY + MAT_CELL_H;
@@ -861,7 +1179,7 @@ public class DrawScreen extends ScaledPanelScreen {
                 }
             }
 
-            String countStr = formatCompact(have) + "/" + formatCompact(entry.count);
+            String countStr = formatCompact(have) + "/" + formatCompact(req);
             int textColor = enough ? 0xFF66FF88 : (have > 0 ? 0xFFFFDD55 : 0xFFFF7777);
             context.text(this.font, countStr, cellX + 19, cellY + 6, textColor);
 
@@ -881,8 +1199,102 @@ public class DrawScreen extends ScaledPanelScreen {
             context.fill(barX, thumbY, barX + 3, thumbY + thumbH, 0x88FFFFFF);
         }
 
-        String summary = all.size() + " items · " + readyCount + " ok · click=focus";
+        String summary = all.size() + " items · " + readyCount + " ok" + (cfg.infinitePaint ? " · 1x" : " · click=focus");
         context.text(this.font, this.trimToWidth(summary, CENTER_W), cx + 1, gy + MAT_GRID_H + 4, 0xFFBBBBBB);
+    }
+
+    private int getBatchFolderImageCount(AutoPaletteConfig cfg) {
+        Path folder = ImageFileHelper.resolveSafeSubfolder(AutoPaletteConfig.getImagesDir(), cfg.batchFolderRelative);
+        return ImageFileHelper.listImagesInFolder(folder).size();
+    }
+
+    private int getBoundContainerRowCount(AutoPaletteConfig cfg) {
+        return (cfg.outputContainer != null ? 1 : 0) + cfg.supplyContainers.size();
+    }
+
+    private void renderAutoTab(GuiGraphicsExtractor context, int mouseX, int mouseY) {
+        AutoPaletteConfig cfg = AutoPaletteConfig.get();
+        int cx = CENTER_X;
+
+        // Live auto-title preview
+        String selectedName = ArtMapCache.INSTANCE.getSelectedImageName();
+        String sampleFile = (selectedName == null || selectedName.isBlank()) ? "r1_c2.png" : selectedName;
+        String previewTitle = ArtTitleFormatter.buildTitle(sampleFile, cfg.autoTitleCustomWord, null);
+        String titleLine = cfg.autoTitleEnabled
+                ? "§7→ §a" + previewTitle
+                : "§8→ " + previewTitle + " (title off)";
+        context.text(this.font, this.trimToWidth(titleLine, CENTER_W - 4), cx + 2, 82, 0xFFCCCCCC);
+
+        // Bound containers box
+        int by = AUTO_BOX_Y;
+        context.fill(cx, by, cx + CENTER_W, by + AUTO_BOX_H, 0x52000000);
+        context.outline(cx, by, CENTER_W, AUTO_BOX_H, 0x38FFFFFF);
+
+        int totalRows = this.getBoundContainerRowCount(cfg);
+        if (totalRows == 0) {
+            context.centeredText(this.font, "No containers bound", cx + CENTER_W / 2, by + 15, 0xFFAAAAAA);
+            context.centeredText(this.font, "Click +Supply or SetOut", cx + CENTER_W / 2, by + 26, 0xFF777777);
+        } else {
+            int maxScroll = Math.max(0, totalRows - AUTO_VISIBLE_ROWS);
+            this.autoContainerScroll = Math.max(0, Math.min(maxScroll, this.autoContainerScroll));
+            Minecraft mc = Minecraft.getInstance();
+            int supplyOffset = cfg.outputContainer != null ? 1 : 0;
+            int drawCount = Math.min(AUTO_VISIBLE_ROWS, totalRows - this.autoContainerScroll);
+
+            for (int i = 0; i < drawCount; i++) {
+                int rowIdx = this.autoContainerScroll + i;
+                int ry = by + 2 + i * AUTO_ROW_H;
+                boolean isOutput = cfg.outputContainer != null && rowIdx == 0;
+                AutoPaletteConfig.ContainerPos pos = isOutput
+                        ? cfg.outputContainer
+                        : cfg.supplyContainers.get(rowIdx - supplyOffset);
+
+                boolean rowHover = mouseX >= cx + 2 && mouseX <= cx + CENTER_W - 6 && mouseY >= ry && mouseY < ry + AUTO_ROW_H;
+                context.fill(cx + 2, ry, cx + CENTER_W - 5, ry + AUTO_ROW_H - 1, rowHover ? 0x30FFFFFF : (i % 2 == 0 ? 0x16FFFFFF : 0x22000000));
+
+                String tag = isOutput ? "§eOUT" : "§aS" + (rowIdx - supplyOffset + 1);
+                String distStr = "";
+                if (mc.player != null) {
+                    double dist = ContainerPicker.distanceTo(mc.player, pos);
+                    boolean inReach = ContainerPicker.isWithinReach(mc.player, pos);
+                    distStr = Double.isFinite(dist)
+                            ? (inReach ? String.format("§a%.1fm", dist) : String.format("§c%.1fm", dist))
+                            : "§c?";
+                }
+
+                // Remove button [x]
+                int rmX = cx + CENTER_W - 18;
+                boolean rmHover = mouseX >= rmX && mouseX <= rmX + 12 && mouseY >= ry && mouseY < ry + AUTO_ROW_H;
+                context.text(this.font, rmHover ? "§c×" : "§7×", rmX + 2, ry + 3, 0xFFFF7777);
+
+                int rightReserve = 20 + (distStr.isEmpty() ? 0 : this.font.width(distStr) + 4);
+                if (!distStr.isEmpty()) {
+                    context.text(this.font, distStr, rmX - this.font.width(distStr) - 3, ry + 3, 0xFFFFFFFF);
+                }
+
+                String coords = pos.shortCoords();
+                String text = tag + " §f" + (pos.label == null || pos.label.isBlank() ? "Box" : pos.label) + " §7" + coords;
+                context.text(this.font, this.trimToWidth(text, CENTER_W - rightReserve - 6), cx + 4, ry + 3, 0xFFEAEAEA);
+            }
+
+            if (maxScroll > 0) {
+                int barX = cx + CENTER_W - 4;
+                int trackH = AUTO_BOX_H - 2;
+                int thumbH = Math.max(10, (trackH * AUTO_VISIBLE_ROWS) / totalRows);
+                int thumbY = by + 1 + ((trackH - thumbH) * this.autoContainerScroll) / maxScroll;
+                context.fill(barX, by + 1, barX + 3, by + AUTO_BOX_H - 1, 0x30000000);
+                context.fill(barX, thumbY, barX + 3, thumbY + thumbH, 0x88FFFFFF);
+            }
+        }
+
+        // Batch folder summary line
+        int count = this.getBatchFolderImageCount(cfg);
+        String rel = cfg.batchFolderRelative == null || cfg.batchFolderRelative.isBlank()
+                ? "images/"
+                : "images/" + cfg.batchFolderRelative;
+        String idxPart = count > 0 ? " · #" + (Math.min(cfg.batchStartIndex, count - 1) + 1) : "";
+        String folderLine = "§7Folder: §f" + rel + " §8(" + count + idxPart + ")";
+        context.text(this.font, this.trimToWidth(folderLine, CENTER_W - 4), cx + 2, 188, 0xFFDDDDDD);
     }
 
     private void renderDitherPickerOverlay(GuiGraphicsExtractor context, int mouseX, int mouseY) {
@@ -941,18 +1353,36 @@ public class DrawScreen extends ScaledPanelScreen {
             context.centeredText(this.font, "No Preview", rx + 64, ry + 60, 0xFFAAAAAA);
         }
 
-        String status = AutoPainter.INSTANCE.getStatusText();
+        if (AutoPainter.INSTANCE.isActive()) {
+            String engine = this.trimToWidth(AutoPainter.INSTANCE.getActiveEngineSummary(), 120);
+            int badgeW = Math.min(124, this.font.width(engine) + 6);
+            context.fill(rx + 2, ry + 115, rx + 2 + badgeW, ry + 126, 0xAA000000);
+            context.text(this.font, engine, rx + 5, ry + 117, 0xFFEE88FF);
+        }
+
+        boolean batchActive = BatchAutomationManager.INSTANCE.isActive();
+        String status = batchActive
+                ? BatchAutomationManager.INSTANCE.getStatusText()
+                : AutoPainter.INSTANCE.getStatusText();
         context.text(this.font, this.trimToWidth(status, RIGHT_W), RIGHT_X, 173, 0xFFF5F5F5);
 
         int barX = RIGHT_X;
         int barY = 183;
         int barW = RIGHT_W;
-        int pct = AutoPainter.INSTANCE.isActive() ? AutoPainter.INSTANCE.getProgressPercent() : ("Finished".equals(status) ? 100 : 0);
+        int pct;
+        if (batchActive) {
+            pct = BatchAutomationManager.INSTANCE.getOverallProgressPercent();
+        } else if (AutoPainter.INSTANCE.isActive()) {
+            pct = AutoPainter.INSTANCE.getProgressPercent();
+        } else {
+            pct = "Finished".equals(status) ? 100 : 0;
+        }
         int fillW = (barW * Math.max(0, Math.min(100, pct))) / 100;
         context.fill(barX, barY, barX + barW, barY + 5, 0x52000000);
         context.outline(barX, barY, barW, 5, 0x40FFFFFF);
         if (fillW > 0) {
-            int col = AutoPainter.INSTANCE.isPaused() ? 0xFFFFCC33 : 0xFF44EE66;
+            boolean paused = batchActive ? BatchAutomationManager.INSTANCE.isPaused() : AutoPainter.INSTANCE.isPaused();
+            int col = paused ? 0xFFFFCC33 : 0xFF44EE66;
             context.fill(barX + 1, barY + 1, barX + Math.max(1, fillW - 1), barY + 4, col);
         }
     }
@@ -1038,6 +1468,39 @@ public class DrawScreen extends ScaledPanelScreen {
             }
         }
 
+        // Auto tab bound containers [x] click -> remove Output or Supply entry
+        if (button == InputConstants.MOUSE_BUTTON_LEFT && cfg.activeTab == 2) {
+            int cx = CENTER_X;
+            int by = AUTO_BOX_Y;
+            if (mouseX >= cx && mouseX <= cx + CENTER_W && mouseY >= by && mouseY <= by + AUTO_BOX_H) {
+                int totalRows = this.getBoundContainerRowCount(cfg);
+                int supplyOffset = cfg.outputContainer != null ? 1 : 0;
+                int drawCount = Math.min(AUTO_VISIBLE_ROWS, Math.max(0, totalRows - this.autoContainerScroll));
+                int rmX = cx + CENTER_W - 18;
+                for (int i = 0; i < drawCount; i++) {
+                    int rowIdx = this.autoContainerScroll + i;
+                    int ry = by + 2 + i * AUTO_ROW_H;
+                    if (mouseX >= rmX && mouseX <= rmX + 12 && mouseY >= ry && mouseY < ry + AUTO_ROW_H) {
+                        if (cfg.outputContainer != null && rowIdx == 0) {
+                            cfg.outputContainer = null;
+                            ArtMapCache.INSTANCE.setNotice("Removed Output container.", 0xFFFFCC66);
+                        } else {
+                            int supplyIdx = rowIdx - supplyOffset;
+                            if (supplyIdx >= 0 && supplyIdx < cfg.supplyContainers.size()) {
+                                cfg.supplyContainers.remove(supplyIdx);
+                                ArtMapCache.INSTANCE.setNotice("Removed Supply container.", 0xFFFFCC66);
+                            }
+                        }
+                        cfg.save();
+                        int maxScroll = Math.max(0, this.getBoundContainerRowCount(cfg) - AUTO_VISIBLE_ROWS);
+                        this.autoContainerScroll = Math.min(this.autoContainerScroll, maxScroll);
+                        this.updateAllLabels();
+                        return true;
+                    }
+                }
+            }
+        }
+
         return this.superMouseClickedLocal(event, doubleClick);
     }
 
@@ -1070,6 +1533,14 @@ public class DrawScreen extends ScaledPanelScreen {
             }
         }
 
+        if (cfg.activeTab == 2) {
+            if (mouseX >= CENTER_X && mouseX <= CENTER_X + CENTER_W && mouseY >= AUTO_BOX_Y && mouseY <= AUTO_BOX_Y + AUTO_BOX_H) {
+                int maxScroll = Math.max(0, this.getBoundContainerRowCount(cfg) - AUTO_VISIBLE_ROWS);
+                this.autoContainerScroll = Math.max(0, Math.min(maxScroll, this.autoContainerScroll + (verticalAmount > 0 ? -1 : 1)));
+                return true;
+            }
+        }
+
         return this.superMouseScrolledLocal(mouseX, mouseY, horizontalAmount, verticalAmount);
     }
 
@@ -1088,20 +1559,27 @@ public class DrawScreen extends ScaledPanelScreen {
         if (list.isEmpty()) {
             return;
         }
+        AutoPaletteConfig cfg = AutoPaletteConfig.get();
         String imageName = ArtMapCache.INSTANCE.getSelectedImageName();
         if (imageName.isBlank()) imageName = "painting";
         String baseName = imageName.replaceFirst("(?i)\\.(png|jpe?g|bmp|gif)$", "").replaceAll("[^a-zA-Z0-9._-]", "_");
         if (baseName.isBlank()) baseName = "painting";
 
-        StringBuilder text = new StringBuilder("Materials for ").append(imageName).append('\n');
-        StringBuilder csv = new StringBuilder("item_name,item_id,count,stacks,remainder\n");
+        StringBuilder text = new StringBuilder("Materials for ").append(imageName)
+                .append(" (Infinite Paint: ").append(cfg.infinitePaint ? "ON" : "OFF").append(")\n");
+        StringBuilder csv = new StringBuilder("item_name,item_id,count,required,stacks,remainder\n");
         for (ArtMapCache.MaterialEntry entry : list) {
+            int req = entry.requiredCount(cfg.infinitePaint);
             int stacks = entry.count / 64;
             int rem = entry.count % 64;
-            text.append(entry.name).append(": ").append(entry.count)
-                    .append(" (").append(stacks).append(" stacks + ").append(rem).append(")\n");
+            text.append(entry.name).append(": need ").append(req);
+            if (cfg.infinitePaint) {
+                text.append(" (1x; ").append(entry.count).append(" px)\n");
+            } else {
+                text.append(" (").append(stacks).append(" stacks + ").append(rem).append(")\n");
+            }
             csv.append(csvCell(entry.name)).append(',').append(csvCell(entry.itemId)).append(',')
-                    .append(entry.count).append(',').append(stacks).append(',').append(rem).append('\n');
+                    .append(entry.count).append(',').append(req).append(',').append(stacks).append(',').append(rem).append('\n');
         }
         try {
             Path dir = AutoPaletteConfig.getExportsDir();

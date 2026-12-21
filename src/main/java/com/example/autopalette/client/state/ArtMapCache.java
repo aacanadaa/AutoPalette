@@ -47,7 +47,8 @@ public final class ArtMapCache {
             "Row by Row (R to L)",
             "Column by Column",
             "Snake",
-            "Color-Optimized"
+            "Color-Optimized",
+            "Turbo-Optimized"
     };
 
     private static final Identifier MAPPED_TEX_ID = Identifier.fromNamespaceAndPath("autopalette", "preview_mapped");
@@ -76,6 +77,10 @@ public final class ArtMapCache {
             this.itemId = itemId;
             this.count = count;
             this.color = color;
+        }
+
+        public int requiredCount(boolean infinitePaint) {
+            return infinitePaint ? 1 : this.count;
         }
     }
 

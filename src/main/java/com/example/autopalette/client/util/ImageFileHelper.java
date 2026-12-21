@@ -49,15 +49,67 @@ public final class ImageFileHelper {
     }
 
     /**
-     * Lists entries inside a directory: folders first (alphabetical, case-insensitive),
-     * then supported image files (alphabetical, case-insensitive).
+     * Case-insensitive natural alphanumeric comparator comparing embedded digit runs numerically
+     * so {@code r1_c1.png < r1_c2.png < r1_c10.png < r2_c1.png}.
+     */
+    public static int naturalCompare(String a, String b) {
+        if (a == null && b == null) return 0;
+        if (a == null) return -1;
+        if (b == null) return 1;
+        int ia = 0;
+        int ib = 0;
+        int la = a.length();
+        int lb = b.length();
+        while (ia < la && ib < lb) {
+            char ca = a.charAt(ia);
+            char cb = b.charAt(ib);
+            if (Character.isDigit(ca) && Character.isDigit(cb)) {
+                int sa = ia;
+                while (ia < la && Character.isDigit(a.charAt(ia))) ia++;
+                int sb = ib;
+                while (ib < lb && Character.isDigit(b.charAt(ib))) ib++;
+                // Strip leading zeros for numeric magnitude comparison
+                int nza = sa;
+                while (nza < ia - 1 && a.charAt(nza) == '0') nza++;
+                int nzb = sb;
+                while (nzb < ib - 1 && b.charAt(nzb) == '0') nzb++;
+                int lenDiff = (ia - nza) - (ib - nzb);
+                if (lenDiff != 0) {
+                    return lenDiff;
+                }
+                for (int k = 0; k < (ia - nza); k++) {
+                    int diff = a.charAt(nza + k) - b.charAt(nzb + k);
+                    if (diff != 0) {
+                        return diff;
+                    }
+                }
+                // Tie-break by raw digit run length (e.g., "01" vs "1")
+                int rawDiff = (ia - sa) - (ib - sb);
+                if (rawDiff != 0) {
+                    return rawDiff;
+                }
+            } else {
+                int diff = Character.toLowerCase(ca) - Character.toLowerCase(cb);
+                if (diff != 0) {
+                    return diff;
+                }
+                ia++;
+                ib++;
+            }
+        }
+        return (la - ia) - (lb - ib);
+    }
+
+    /**
+     * Lists entries inside a directory: folders first (natural alphanumeric),
+     * then supported image files (natural alphanumeric).
      */
     public static List<Path> listDirectory(Path folder) {
         List<Path> dirs = new ArrayList<>();
         List<Path> images = new ArrayList<>();
         File[] files = folder.toFile().listFiles();
         if (files != null) {
-            Arrays.sort(files, Comparator.comparing(File::getName, String.CASE_INSENSITIVE_ORDER));
+            Arrays.sort(files, (f1, f2) -> naturalCompare(f1.getName(), f2.getName()));
             for (File f : files) {
                 if (f.getName().startsWith(".")) continue;
                 if (f.isDirectory()) {
@@ -71,6 +123,28 @@ public final class ImageFileHelper {
         result.addAll(dirs);
         result.addAll(images);
         return result;
+    }
+
+    /**
+     * Lists supported image files directly inside {@code folder} in natural alphanumeric order
+     * (excluding subdirectories and hidden dotfiles).
+     */
+    public static List<Path> listImagesInFolder(Path folder) {
+        List<Path> images = new ArrayList<>();
+        if (folder == null || !Files.isDirectory(folder)) {
+            return images;
+        }
+        File[] files = folder.toFile().listFiles();
+        if (files != null) {
+            Arrays.sort(files, (f1, f2) -> naturalCompare(f1.getName(), f2.getName()));
+            for (File f : files) {
+                if (f.getName().startsWith(".")) continue;
+                if (f.isFile() && isSupportedImage(f)) {
+                    images.add(f.toPath().toAbsolutePath().normalize());
+                }
+            }
+        }
+        return images;
     }
 
     /**

@@ -2,8 +2,8 @@
   "schemaVersion": 1,
   "id": "autopalette",
   "version": "${version}",
-  "name": "AutoPalette",
-  "description": "A client-side mod to automatically draw images on ArtMap canvases.",
+  "name": "AutoPalette Turbo",
+  "description": "Specialized high-speed ArtMap/DFArt auto-painter with closed-loop cooldown detection, flowBrush polyline compression, and automatic verification.",
   "authors": [
     "suoim"
   ],

@@ -76,18 +76,11 @@ public class MaterialHighlighter {
     private static void addItemInternal(String itemId) {
         if (itemId == null || itemId.isEmpty()) return;
         neededItemIds.add(itemId);
-        if (itemId.equals("minecraft:white_dye")) {
-            neededItemIds.add("minecraft:bone_meal");
-        } else if (itemId.equals("minecraft:bone_meal")) {
-            neededItemIds.add("minecraft:white_dye");
-        }
     }
 
     public static boolean matchesItem(String candidateId, String targetId) {
         if (candidateId == null || targetId == null || targetId.isEmpty()) return false;
-        if (candidateId.equals(targetId)) return true;
-        return (targetId.equals("minecraft:white_dye") && candidateId.equals("minecraft:bone_meal"))
-                || (targetId.equals("minecraft:bone_meal") && candidateId.equals("minecraft:white_dye"));
+        return candidateId.equals(targetId);
     }
 
     public static boolean isNeeded(String itemId) {

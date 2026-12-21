@@ -65,7 +65,7 @@ public class ArtMapPalette {
         itemMappings.put(11, "minecraft:ghast_tear");
         itemMappings.put(12, "minecraft:lapis_block");
         itemMappings.put(13, "minecraft:dark_oak_log");
-        itemMappings.put(14, "minecraft:white_dye");
+        itemMappings.put(14, "minecraft:bone_meal");
         itemMappings.put(15, "minecraft:orange_dye");
         itemMappings.put(16, "minecraft:magenta_dye");
         itemMappings.put(17, "minecraft:light_blue_dye");
