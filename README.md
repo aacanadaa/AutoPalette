@@ -12,7 +12,7 @@
 
 Client-side Fabric mod for Minecraft 26.3 that automates painting images onto ArtMap and DFArt easels.
 
-Press `H` (rebindable in Controls) to load an image, preview how it maps to Minecraft's palette, check what materials you need, and start painting.
+Press `H` to open the GUI, `J` to pause/resume, and `K` to stop (all rebindable in Controls). Load an image, preview how it maps to Minecraft's palette, check materials, and paint single artworks or full folder batches.
 
 ## Screenshots
 
@@ -34,20 +34,21 @@ Press `H` (rebindable in Controls) to load an image, preview how it maps to Mine
 ## What it does
 
 - Load PNG, JPG, BMP, or GIF images from `.minecraft/config/autopalette/images/` (including subfolders) or import files directly with the Upload button.
-- Pick from 19 dithering and color-matching modes (nearest color, Floyd-Steinberg, Atkinson, Jarvis-Judice-Ninke, Stucki, Burkes, Sierra, Bayer, halftone, and noise) with adjustable strength, color metric (`RGB`, `Redmean`, `CIELAB`), color limits (`All`, `32`, `16`, `8`), dyes-only mode, and `32x32` / `64x64` / `128x128` canvases (`Fit`, `Fill`, `Stretch`).
-- Track required materials against your inventory, filter to missing items, export lists to TXT or CSV, and highlight needed items in chests and inventories (click a material to focus just that item). Coal/charcoal and white dye/bone meal are treated interchangeably.
-- Split large images into multi-canvas murals (up to 10x10) saved into a subfolder with a `layout.txt` reference.
-- Paint with pause/resume, configurable paint order (`Snake`, `Row by Row`, `Column by Column`, `Color-Optimized`), skipping of pixels that already match, optional verify passes, and `/artmap save` auto-save.
+- Pick from 19 dithering and color-matching modes (nearest color, Floyd-Steinberg, Atkinson, Jarvis-Judice-Ninke, Stucki, Burkes, Sierra, Bayer, halftone, and noise) with strength, color metric (`RGB`, `Redmean`, `CIELAB`), color limits (`All`, `32`, `16`, `8`), dyes-only mode, `32x32` / `64x64` / `128x128` canvases (`Fit`, `Fill`, `Stretch`), and a Palette Filter (`All`, `Disable`, or `Allowed Only` modes, `From Inv` / `Basic 16` presets, and independent coal/feather shading toggles).
+- Track required materials against your inventory (including Infinite Paint `1x` mode), filter to missing items, export lists to TXT or CSV, and highlight needed items in chests and inventories (left-click to focus one item, right-click to disable it and remap).
+- Split large images into multi-canvas murals up to `100x100` with numeric inputs, Shift-click `±5`, async splitting, and a `layout.txt` reference.
+- Paint with Turbo mode (`TURBO_AUTO`, `TURBO_BURST`, and classic delay) featuring closed-loop cooldown detection, `flowBrush` line compression, optional bucket pre-fill, paint orders (`Turbo-Optimized`, `Color-Optimized`, `Snake`, `Row by Row`, `Column by Column`), pause/resume (`J`), stop (`K`), live ETA, auto-verify + surgical repair, and save-slot-safe `/artmap save`.
+- Automate full runs from the Auto tab: bind Supply and Output containers (with optional `NoLook` opening), auto-place blank canvases from offhand, auto-format titles (`<file>_<word>`), and run folder batches from any start tile or custom-picked subset with auto-remount and non-blocking error summaries.
 - Keeps your loaded image, settings, and highlight state cached across GUI closes and restarts until you change images or click Clear ArtMap.
-- Optional Discord webhook notifications when a painting finishes, runs out of materials, or stops.
+- Optional Discord webhook alerts for finishes, missing materials, stops/errors, server disconnects or Minecraft closing, configurable progress milestones (default `50%`), optional timed heartbeats, batch logs, and ETA timestamps.
 
 ## Usage
 
 1. Sit on an ArtMap or DFArt easel (or stand nearby to prep) and press `H`.
 2. Click Upload to import an image, drop files into `.minecraft/config/autopalette/images/`, or use Image Splitter for multi-map murals.
-3. Pick your canvas size, fit mode, dithering, and paint settings while checking the preview.
-4. Open the Mats tab to check what you need. Turn on Highlight (or click a single material) to spot needed items in chests and inventories.
-5. Sit on the easel and click Start Drawing.
+3. Pick your canvas size, fit mode, dithering, palette filters, and paint settings while checking the preview.
+4. Open the Mats tab to check what you need. Turn on Highlight (or left-click a material) to spot needed items in chests and inventories, or right-click to disable a material.
+5. Sit on the easel and click Start Drawing, or use the Auto tab to bind Supply/Output containers and run a folder batch.
 
 ## Requirements
 

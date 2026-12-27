@@ -12,7 +12,7 @@
 
 Mod Fabric client pour Minecraft 26.3 qui automatise la peinture d'images sur les chevalets ArtMap et DFArt.
 
-Appuyez sur `H` (modifiable dans les contrôles) pour charger une image, prévisualiser le rendu dans la palette de Minecraft, vérifier les matériaux nécessaires et lancer le dessin.
+Appuyez sur `H` pour ouvrir l'interface, `J` pour pause/reprise et `K` pour arrêter (modifiables dans les contrôles). Chargez une image, prévisualisez la palette, vérifiez les matériaux et peignez une toile ou un dossier complet.
 
 ## Captures d'écran
 
@@ -34,20 +34,21 @@ Appuyez sur `H` (modifiable dans les contrôles) pour charger une image, prévis
 ## Fonctionnalités
 
 - Chargement d'images PNG, JPG, BMP ou GIF depuis `.minecraft/config/autopalette/images/` (sous-dossiers inclus) ou import direct avec le bouton Upload.
-- 19 modes de tramage et de correspondance des couleurs (couleur la plus proche, Floyd-Steinberg, Atkinson, Jarvis-Judice-Ninke, Stucki, Burkes, Sierra, Bayer, halftone et bruit) avec intensité réglable, métrique couleur (`RGB`, `Redmean`, `CIELAB`), limite de couleurs (`All`, `32`, `16`, `8`), mode teintures uniquement et toiles `32x32` / `64x64` / `128x128` (`Fit`, `Fill`, `Stretch`).
-- Suivi des matériaux par rapport à votre inventaire, filtre des objets manquants, export en TXT ou CSV et surbrillance des objets requis dans les coffres et inventaires (cliquez sur un matériau pour cibler uniquement celui-ci). Charbon/charbon de bois et teinture blanche/poudre d'os sont interchangeables.
-- Découpage de grandes images en fresques multi-toiles (jusqu'à 10x10), enregistrées dans un sous-dossier avec un fichier `layout.txt`.
-- Peinture avec pause/reprise, ordre de tracé configurable (`Snake`, `Row by Row`, `Column by Column`, `Color-Optimized`), saut des pixels déjà identiques, passes de vérification en option et sauvegarde auto `/artmap save`.
+- 19 modes de tramage et de correspondance des couleurs (couleur la plus proche, Floyd-Steinberg, Atkinson, Jarvis-Judice-Ninke, Stucki, Burkes, Sierra, Bayer, halftone et bruit) avec intensité, métrique couleur (`RGB`, `Redmean`, `CIELAB`), limite de couleurs (`All`, `32`, `16`, `8`), mode teintures uniquement, toiles `32x32` / `64x64` / `128x128` (`Fit`, `Fill`, `Stretch`) et filtre de palette (`All`, `Disable`, `Allowed Only`, préréglages `From Inv` / `Basic 16` et options charbon/plume).
+- Suivi des matériaux par rapport à votre inventaire (avec mode peinture infinie `1x`), filtre des objets manquants, export TXT/CSV et surbrillance dans les coffres et inventaires (clic gauche pour cibler, clic droit pour désactiver et remapper).
+- Découpage de grandes images en fresques multi-toiles jusqu'à `100x100` avec saisie numérique, Maj+clic `±5`, découpage asynchrone et fichier `layout.txt`.
+- Peinture Turbo (`TURBO_AUTO`, `TURBO_BURST` et délai classique) avec détection en boucle fermée du délai serveur, compression `flowBrush`, pré-remplissage au seau en option, ordres (`Turbo-Optimized`, `Color-Optimized`, `Snake`, `Row by Row`, `Column by Column`), pause/reprise (`J`), arrêt (`K`), ETA en direct, vérification + retouche chirurgicale et `/artmap save` sécurisé (emplacement libre garanti).
+- Automatisation complète (onglet Auto) : coffres Supply et Output (avec option `NoLook`), pose auto des toiles vierges depuis la main secondaire, titres automatiques (`<file>_<word>`) et lots de dossiers depuis n'importe quel index ou sélection personnalisée avec remontée auto sur le chevalet et résumé d'erreurs non bloquant.
 - L'image chargée, les réglages et l'état de surbrillance restent en cache après fermeture du menu ou redémarrage jusqu'au changement d'image ou au clic sur Clear ArtMap.
-- Notifications Discord webhook facultatives lorsqu'une toile est terminée, manque de matériaux ou s'arrête.
+- Notifications Discord webhook facultatives : fin, matériau manquant, arrêt/erreur, déconnexion ou fermeture de Minecraft, paliers de progression configurables (`50%` par défaut), rappels périodiques, journaux de lot et horodatages ETA.
 
 ## Utilisation
 
 1. Asseyez-vous sur un chevalet ArtMap ou DFArt (ou préparez à proximité) et appuyez sur `H`.
 2. Cliquez sur Upload pour importer une image, placez des fichiers dans `.minecraft/config/autopalette/images/` ou utilisez Image Splitter pour une fresque.
-3. Choisissez la taille de toile, le mode d'ajustement, le tramage et les options de tracé en vérifiant l'aperçu.
-4. Ouvrez l'onglet Mats pour voir ce qu'il faut réunir. Activez Highlight (ou cliquez sur un matériau) pour repérer les objets dans les coffres et inventaires.
-5. Asseyez-vous sur le chevalet et cliquez sur Start Drawing.
+3. Choisissez la taille de toile, le mode d'ajustement, le tramage, le filtre de palette et les options de tracé en vérifiant l'aperçu.
+4. Ouvrez l'onglet Mats pour voir ce qu'il faut réunir. Activez Highlight (ou clic gauche sur un matériau) pour repérer les objets, ou clic droit pour le désactiver.
+5. Asseyez-vous sur le chevalet et cliquez sur Start Drawing, ou utilisez l'onglet Auto pour lier des coffres Supply/Output et lancer un dossier en lot.
 
 ## Prérequis
 
