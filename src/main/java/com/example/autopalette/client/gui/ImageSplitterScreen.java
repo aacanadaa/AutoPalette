@@ -8,6 +8,7 @@ import com.mojang.blaze3d.platform.NativeImage;
 import java.awt.image.BufferedImage;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.List;
 import javax.imageio.ImageIO;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
@@ -40,19 +41,23 @@ public class ImageSplitterScreen extends ScaledPanelScreen {
     private int previewTexH = 0;
     private boolean hasPreview = false;
 
+    private EditBox colsBox;
+    private EditBox rowsBox;
+    private boolean syncingGridBoxes = false;
+    private volatile boolean splitting = false;
     private EditBox folderBox;
     private Button fitButton;
     private Button tileSizeButton;
     private Button splitButton;
-    private String statusMessage = "Pick an image to split into crisp PNG tiles.";
-    private int statusColor = 0xFFBBBBBB;
+    private volatile String statusMessage = "Pick an image to split into crisp PNG tiles.";
+    private volatile int statusColor = 0xFFBBBBBB;
 
     public ImageSplitterScreen(DrawScreen parent) {
         super(Component.literal("Image Splitter"), PANEL_W, PANEL_H);
         this.parent = parent;
         AutoPaletteConfig cfg = AutoPaletteConfig.get();
-        this.cols = cfg.splitterCols;
-        this.rows = cfg.splitterRows;
+        this.cols = Math.max(1, Math.min(ImageSplitter.MAX_GRID_DIM, cfg.splitterCols));
+        this.rows = Math.max(1, Math.min(ImageSplitter.MAX_GRID_DIM, cfg.splitterRows));
         this.fitMode = ImageSplitter.FitMode.byId(cfg.splitterFitMode);
         this.tileSizeIndex = 0;
         for (int i = 0; i < TILE_SIZE_OPTIONS.length; i++) {
@@ -98,35 +103,55 @@ public class ImageSplitterScreen extends ScaledPanelScreen {
             }
         }).bounds(136, 26, 70, 18).build());
 
-        // Columns & rows controls
-        this.addRenderableWidget(Button.builder(Component.literal("-"), b -> {
-            if (this.cols > 1) {
-                this.cols--;
-                this.onGridChanged();
-            }
-        }).bounds(44, 62, 18, 18).build());
-        this.addRenderableWidget(Button.builder(Component.literal("+"), b -> {
-            if (this.cols < 10) {
-                this.cols++;
-                this.onGridChanged();
-            }
-        }).bounds(86, 62, 18, 18).build());
+        // Columns & rows controls (1..MAX_GRID_DIM, direct numeric entry + Shift-click ±5 + scroll)
+        this.addRenderableWidget(Button.builder(Component.literal("-"), b ->
+                this.adjustGrid(-(Minecraft.getInstance().hasShiftDown() ? 5 : 1), 0))
+                .bounds(36, 62, 16, 18).build());
 
-        this.addRenderableWidget(Button.builder(Component.literal("-"), b -> {
-            if (this.rows > 1) {
-                this.rows--;
-                this.onGridChanged();
+        this.colsBox = new EditBox(this.font, 53, 62, 28, 18, Component.literal("Columns"));
+        this.colsBox.setMaxLength(3);
+        this.colsBox.setValue(String.valueOf(this.cols));
+        this.colsBox.setResponder(val -> {
+            if (this.syncingGridBoxes || val == null || !val.matches("\\d+")) {
+                return;
             }
-        }).bounds(144, 62, 18, 18).build());
-        this.addRenderableWidget(Button.builder(Component.literal("+"), b -> {
-            if (this.rows < 10) {
-                this.rows++;
-                this.onGridChanged();
+            int parsed = Math.max(1, Math.min(ImageSplitter.MAX_GRID_DIM, Integer.parseInt(val)));
+            if (parsed != this.cols) {
+                this.cols = parsed;
+                this.onGridChanged(false);
             }
-        }).bounds(188, 62, 18, 18).build());
+        });
+        this.addRenderableWidget(this.colsBox);
+
+        this.addRenderableWidget(Button.builder(Component.literal("+"), b ->
+                this.adjustGrid(Minecraft.getInstance().hasShiftDown() ? 5 : 1, 0))
+                .bounds(82, 62, 16, 18).build());
+
+        this.addRenderableWidget(Button.builder(Component.literal("-"), b ->
+                this.adjustGrid(0, -(Minecraft.getInstance().hasShiftDown() ? 5 : 1)))
+                .bounds(134, 62, 16, 18).build());
+
+        this.rowsBox = new EditBox(this.font, 151, 62, 28, 18, Component.literal("Rows"));
+        this.rowsBox.setMaxLength(3);
+        this.rowsBox.setValue(String.valueOf(this.rows));
+        this.rowsBox.setResponder(val -> {
+            if (this.syncingGridBoxes || val == null || !val.matches("\\d+")) {
+                return;
+            }
+            int parsed = Math.max(1, Math.min(ImageSplitter.MAX_GRID_DIM, Integer.parseInt(val)));
+            if (parsed != this.rows) {
+                this.rows = parsed;
+                this.onGridChanged(false);
+            }
+        });
+        this.addRenderableWidget(this.rowsBox);
+
+        this.addRenderableWidget(Button.builder(Component.literal("+"), b ->
+                this.adjustGrid(0, Minecraft.getInstance().hasShiftDown() ? 5 : 1))
+                .bounds(180, 62, 16, 18).build());
 
         // Preset buttons
-        int[][] presets = {{2, 2}, {2, 3}, {3, 2}, {3, 3}, {4, 2}};
+        int[][] presets = {{2, 2}, {3, 3}, {4, 3}, {8, 8}, {16, 9}};
         int presetX = 10;
         for (int[] p : presets) {
             int pc = p[0];
@@ -134,7 +159,7 @@ public class ImageSplitterScreen extends ScaledPanelScreen {
             this.addRenderableWidget(Button.builder(Component.literal(pc + "x" + pr), b -> {
                 this.cols = pc;
                 this.rows = pr;
-                this.onGridChanged();
+                this.onGridChanged(true);
             }).bounds(presetX, 85, 37, 17).build());
             presetX += 40;
         }
@@ -180,6 +205,31 @@ public class ImageSplitterScreen extends ScaledPanelScreen {
         }
     }
 
+    private void adjustGrid(int dCols, int dRows) {
+        int nextCols = Math.max(1, Math.min(ImageSplitter.MAX_GRID_DIM, this.cols + dCols));
+        int nextRows = Math.max(1, Math.min(ImageSplitter.MAX_GRID_DIM, this.rows + dRows));
+        if (nextCols == this.cols && nextRows == this.rows) {
+            return;
+        }
+        this.cols = nextCols;
+        this.rows = nextRows;
+        this.onGridChanged(true);
+    }
+
+    private void syncGridBoxes() {
+        this.syncingGridBoxes = true;
+        try {
+            if (this.colsBox != null) {
+                this.colsBox.setValue(String.valueOf(this.cols));
+            }
+            if (this.rowsBox != null) {
+                this.rowsBox.setValue(String.valueOf(this.rows));
+            }
+        } finally {
+            this.syncingGridBoxes = false;
+        }
+    }
+
     private void loadSource(Path path) {
         try {
             if (!Files.isRegularFile(path)) {
@@ -214,7 +264,10 @@ public class ImageSplitterScreen extends ScaledPanelScreen {
         this.folderBox.setValue(ImageSplitter.sanitizeFolderName(name, "mural") + "_" + this.cols + "x" + this.rows);
     }
 
-    private void onGridChanged() {
+    private void onGridChanged(boolean syncBoxes) {
+        if (syncBoxes) {
+            this.syncGridBoxes();
+        }
         this.persistSettings();
         if (this.sourcePath != null) {
             this.suggestFolderName();
@@ -252,7 +305,7 @@ public class ImageSplitterScreen extends ScaledPanelScreen {
             this.tileSizeButton.setMessage(Component.literal("Output Tile: " + label));
         }
         if (this.splitButton != null) {
-            this.splitButton.active = this.sourceImage != null;
+            this.splitButton.active = this.sourceImage != null && !this.splitting;
         }
     }
 
@@ -263,41 +316,24 @@ public class ImageSplitterScreen extends ScaledPanelScreen {
         }
         int maxW = 200;
         int maxH = 156;
-        double ratio = (double) this.cols / this.rows;
-        int drawW = maxW;
-        int drawH = (int) Math.round(drawW / ratio);
-        if (drawH > maxH) {
-            drawH = maxH;
-            drawW = Math.max(16, (int) Math.round(drawH * ratio));
-        }
-        drawW = Math.max(this.cols * 8, drawW);
-        drawH = Math.max(this.rows * 8, drawH);
-        drawW = Math.min(maxW, drawW);
-        drawH = Math.min(maxH, drawH);
-
-        int tileDrawW = Math.max(1, drawW / this.cols);
-        int tileDrawH = Math.max(1, drawH / this.rows);
-        int exactDrawW = tileDrawW * this.cols;
-        int exactDrawH = tileDrawH * this.rows;
+        double tilePx = Math.min((double) maxW / this.cols, (double) maxH / this.rows);
+        int exactDrawW = Math.max(1, Math.min(maxW, (int) Math.round(this.cols * tilePx)));
+        int exactDrawH = Math.max(1, Math.min(maxH, (int) Math.round(this.rows * tilePx)));
 
         // Render preview texture at real physical screen resolution (high-DPI)
         // so MC's nearest-neighbor GUI blit never blows up pixels into chunky blocks.
         Minecraft mc = Minecraft.getInstance();
         double guiScale = Math.max(1.0, mc.getWindow().getGuiScale() * this.getPanelScale());
-        int targetTexW = (int) Math.round(exactDrawW * guiScale);
-        int targetTexH = (int) Math.round(exactDrawH * guiScale);
+        int texW = Math.max(1, (int) Math.round(exactDrawW * guiScale));
+        int texH = Math.max(1, (int) Math.round(exactDrawH * guiScale));
         int maxTexDim = 1024;
-        if (targetTexW > maxTexDim || targetTexH > maxTexDim) {
-            double clamp = Math.min((double) maxTexDim / targetTexW, (double) maxTexDim / targetTexH);
-            targetTexW = Math.max(this.cols, (int) Math.round(targetTexW * clamp));
-            targetTexH = Math.max(this.rows, (int) Math.round(targetTexH * clamp));
+        if (texW > maxTexDim || texH > maxTexDim) {
+            double clamp = Math.min((double) maxTexDim / texW, (double) maxTexDim / texH);
+            texW = Math.max(1, (int) Math.round(texW * clamp));
+            texH = Math.max(1, (int) Math.round(texH * clamp));
         }
-        int tileTexW = Math.max(1, targetTexW / this.cols);
-        int tileTexH = Math.max(1, targetTexH / this.rows);
-        int texW = tileTexW * this.cols;
-        int texH = tileTexH * this.rows;
 
-        BufferedImage composed = ImageSplitter.composeForGrid(this.sourceImage, this.cols, this.rows, tileTexW, tileTexH, this.fitMode);
+        BufferedImage composed = ImageSplitter.composeToExactSize(this.sourceImage, texW, texH, this.fitMode);
         NativeImage ni = new NativeImage(texW, texH, false);
         for (int y = 0; y < texH; y++) {
             for (int x = 0; x < texW; x++) {
@@ -321,45 +357,80 @@ public class ImageSplitterScreen extends ScaledPanelScreen {
     }
 
     private void performSplit() {
+        if (this.splitting) {
+            return;
+        }
         if (this.sourceImage == null) {
             this.statusMessage = "Please choose an image first!";
             this.statusColor = 0xFFFF6666;
             return;
         }
-        try {
-            String desired = this.folderBox.getValue().trim();
-            if (desired.isEmpty()) {
-                desired = "split_" + this.cols + "x" + this.rows;
-            }
-            int tileSize = TILE_SIZE_OPTIONS[this.tileSizeIndex];
-            ImageSplitter.SplitResult result = ImageSplitter.splitAndSave(
-                    this.sourceImage,
-                    AutoPaletteConfig.getImagesDir(),
-                    desired,
-                    this.cols,
-                    this.rows,
-                    this.fitMode,
-                    tileSize
-            );
-            String relFolder = ImageFileHelper.toRelativeString(AutoPaletteConfig.getImagesDir(), result.outputFolder());
-            AutoPaletteConfig cfg = AutoPaletteConfig.get();
-            cfg.currentSubfolder = relFolder;
-            cfg.save();
-            ArtMapCache.INSTANCE.setFileScrollOffset(0);
-            ArtMapCache.INSTANCE.setNotice("Split " + result.tiles().size() + " tiles -> images/" + relFolder, 0xFF66FF88);
-            if (Minecraft.getInstance().player != null) {
-                Minecraft.getInstance().player.sendSystemMessage(Component.literal(
-                        "§aSplit into " + result.tiles().size() + " tiles in config/autopalette/images/" + relFolder + "/"
-                ));
-            }
-            if (this.parent != null) {
-                this.parent.navigateToSubfolder(relFolder);
-            }
-            this.onClose();
-        } catch (Exception e) {
-            this.statusMessage = "Split failed: " + e.getMessage();
-            this.statusColor = 0xFFFF6666;
+        final BufferedImage srcCopy = this.sourceImage;
+        final int runCols = this.cols;
+        final int runRows = this.rows;
+        final int totalTiles = runCols * runRows;
+        final ImageSplitter.FitMode runFit = this.fitMode;
+        final int runTileSize = TILE_SIZE_OPTIONS[this.tileSizeIndex];
+        final String rawDesired = this.folderBox != null ? this.folderBox.getValue().trim() : "";
+        final String desired = rawDesired.isEmpty() ? ("split_" + runCols + "x" + runRows) : rawDesired;
+        final Path imagesDir = AutoPaletteConfig.getImagesDir();
+
+        this.splitting = true;
+        if (this.splitButton != null) {
+            this.splitButton.active = false;
         }
+        this.statusMessage = "Splitting " + totalTiles + " tiles...";
+        this.statusColor = 0xFFFFDD66;
+
+        Thread worker = new Thread(() -> {
+            try {
+                ImageSplitter.SplitResult result = ImageSplitter.splitAndSave(
+                        srcCopy,
+                        imagesDir,
+                        desired,
+                        runCols,
+                        runRows,
+                        runFit,
+                        runTileSize,
+                        (done, total) -> {
+                            if (done == total || done % 10 == 0) {
+                                this.statusMessage = "Splitting... " + done + "/" + total + " tiles";
+                            }
+                        }
+                );
+                String relFolder = ImageFileHelper.toRelativeString(imagesDir, result.outputFolder());
+                Minecraft mc = Minecraft.getInstance();
+                mc.execute(() -> {
+                    this.splitting = false;
+                    AutoPaletteConfig cfg = AutoPaletteConfig.get();
+                    cfg.currentSubfolder = relFolder;
+                    cfg.save();
+                    ArtMapCache.INSTANCE.setFileScrollOffset(0);
+                    ArtMapCache.INSTANCE.setNotice("Split " + result.tiles().size() + " tiles -> images/" + relFolder, 0xFF66FF88);
+                    if (mc.player != null) {
+                        mc.player.sendSystemMessage(Component.literal(
+                                "§aSplit into " + result.tiles().size() + " tiles in config/autopalette/images/" + relFolder + "/"
+                        ));
+                    }
+                    if (this.parent != null) {
+                        this.parent.navigateToSubfolder(relFolder);
+                    }
+                    if (mc.gui.screen() == this) {
+                        this.onClose();
+                    }
+                });
+            } catch (Exception e) {
+                Minecraft mc = Minecraft.getInstance();
+                mc.execute(() -> {
+                    this.splitting = false;
+                    this.statusMessage = "Split failed: " + (e.getMessage() != null ? e.getMessage() : e.getClass().getSimpleName());
+                    this.statusColor = 0xFFFF6666;
+                    this.updateLabels();
+                });
+            }
+        }, "AutoPalette-Splitter");
+        worker.setDaemon(true);
+        worker.start();
     }
 
     @Override
@@ -375,9 +446,7 @@ public class ImageSplitterScreen extends ScaledPanelScreen {
         context.text(this.font, this.trimToWidth(srcLine, 196), 10, 48, this.sourcePath != null ? 0xFF88FFAA : 0xFFCCCCCC);
 
         context.text(this.font, "Cols:", 10, 67, 0xFFDDDDDD);
-        context.centeredText(this.font, String.valueOf(this.cols), 74, 67, 0xFFFFDD66);
-        context.text(this.font, "Rows:", 110, 67, 0xFFDDDDDD);
-        context.centeredText(this.font, String.valueOf(this.rows), 175, 67, 0xFFFFDD66);
+        context.text(this.font, "Rows:", 104, 67, 0xFFDDDDDD);
 
         context.text(this.font, this.trimToWidth(this.fitMode.description, 196), 10, 129, 0xFFBBBBBB);
         context.text(this.font, "Subfolder in images/:", 10, 164, 0xFFCCCCCC);
@@ -404,13 +473,17 @@ public class ImageSplitterScreen extends ScaledPanelScreen {
             );
             double cellW = (double) this.previewDrawW / this.cols;
             double cellH = (double) this.previewDrawH / this.rows;
-            for (int c = 1; c < this.cols; c++) {
+            int stepC = cellW >= 4.0 ? 1 : (cellW >= 1.5 ? 5 : 10);
+            int stepR = cellH >= 4.0 ? 1 : (cellH >= 1.5 ? 5 : 10);
+            int lineColorC = (stepC == 1 && cellW >= 8.0) ? 0xCC00FFFF : 0x7700FFFF;
+            int lineColorR = (stepR == 1 && cellH >= 8.0) ? 0xCC00FFFF : 0x7700FFFF;
+            for (int c = stepC; c < this.cols; c += stepC) {
                 int lx = ox + (int) Math.round(c * cellW);
-                context.fill(lx, oy, lx + 1, oy + this.previewDrawH, 0xCC00FFFF);
+                context.fill(lx, oy, lx + 1, oy + this.previewDrawH, lineColorC);
             }
-            for (int r = 1; r < this.rows; r++) {
+            for (int r = stepR; r < this.rows; r += stepR) {
                 int ly = oy + (int) Math.round(r * cellH);
-                context.fill(ox, ly, ox + this.previewDrawW, ly + 1, 0xCC00FFFF);
+                context.fill(ox, ly, ox + this.previewDrawW, ly + 1, lineColorR);
             }
             context.outline(ox - 1, oy - 1, this.previewDrawW + 2, this.previewDrawH + 2, 0xFF00FFFF);
             if (cellW >= 26 && cellH >= 14) {
@@ -438,6 +511,36 @@ public class ImageSplitterScreen extends ScaledPanelScreen {
         );
 
         this.extractWidgets(context, mouseX, mouseY, delta);
+    }
+
+    @Override
+    protected void extractScreenOverlays(GuiGraphicsExtractor context, int screenMouseX, int screenMouseY) {
+        int lx = this.toLocalMouseX(screenMouseX);
+        int ly = this.toLocalMouseY(screenMouseY);
+        if (lx >= 10 && lx <= 200 && ly >= 62 && ly <= 80) {
+            context.setComponentTooltipForNextFrame(this.font, List.of(
+                    Component.literal("§bGrid Size: §f1–" + ImageSplitter.MAX_GRID_DIM + " per axis"),
+                    Component.literal("§7Type directly, scroll wheel, or Shift-click ±5."),
+                    Component.literal("§8Total tiles: §f" + (this.cols * this.rows))
+            ), screenMouseX, screenMouseY);
+        }
+    }
+
+    @Override
+    protected boolean onPanelMouseScrolled(double mouseX, double mouseY, double horizontalAmount, double verticalAmount) {
+        if (mouseY >= 62 && mouseY <= 80) {
+            int step = Minecraft.getInstance().hasShiftDown() ? 5 : 1;
+            int delta = verticalAmount > 0 ? step : -step;
+            if (mouseX >= 36 && mouseX <= 98) {
+                this.adjustGrid(delta, 0);
+                return true;
+            }
+            if (mouseX >= 134 && mouseX <= 196) {
+                this.adjustGrid(0, delta);
+                return true;
+            }
+        }
+        return this.superMouseScrolledLocal(mouseX, mouseY, horizontalAmount, verticalAmount);
     }
 
     @Override

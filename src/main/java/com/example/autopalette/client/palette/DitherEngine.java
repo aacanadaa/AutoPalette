@@ -213,6 +213,47 @@ public final class DitherEngine {
             boolean serpentine,
             ColorMetric metric
     ) {
+        return quantize(image, palette, allowedEntries, dyesOnly, true, true, mode, strengthPercent, serpentine, metric);
+    }
+
+    public static ArtMapPalette.MappedColor[][] quantize(
+            BufferedImage image,
+            ArtMapPalette palette,
+            Set<ArtMapPalette.PaletteEntry> allowedEntries,
+            boolean dyesOnly,
+            boolean allowCoal,
+            boolean allowFeather,
+            DitheringMode mode,
+            int strengthPercent,
+            boolean serpentine,
+            ColorMetric metric
+    ) {
+        return quantizeFromColors(
+                image,
+                palette.getMappedColors(),
+                allowedEntries,
+                dyesOnly,
+                allowCoal,
+                allowFeather,
+                mode,
+                strengthPercent,
+                serpentine,
+                metric
+        );
+    }
+
+    public static ArtMapPalette.MappedColor[][] quantizeFromColors(
+            BufferedImage image,
+            List<ArtMapPalette.MappedColor> allMappedColors,
+            Set<ArtMapPalette.PaletteEntry> allowedEntries,
+            boolean dyesOnly,
+            boolean allowCoal,
+            boolean allowFeather,
+            DitheringMode mode,
+            int strengthPercent,
+            boolean serpentine,
+            ColorMetric metric
+    ) {
         int size = image.getWidth();
         ArtMapPalette.MappedColor[][] result = new ArtMapPalette.MappedColor[size][size];
         ColorMetric effectiveMetric = switch (mode) {
@@ -222,12 +263,17 @@ public final class DitherEngine {
             default -> metric;
         };
 
-        List<ArtMapPalette.MappedColor> candidates = palette.getMappedColors().stream()
+        List<ArtMapPalette.MappedColor> candidates = allMappedColors.stream()
                 .filter(c -> allowedEntries.contains(c.baseEntry))
-                .filter(c -> !dyesOnly || c.shade == ArtMapPalette.ShadeLevel.BASE)
+                .filter(c -> PaletteFilterHelper.isShadeAllowed(c.shade, dyesOnly, allowCoal, allowFeather))
                 .toList();
         if (candidates.isEmpty()) {
-            candidates = palette.getMappedColors();
+            candidates = allMappedColors.stream()
+                    .filter(c -> PaletteFilterHelper.isShadeAllowed(c.shade, dyesOnly, allowCoal, allowFeather))
+                    .toList();
+        }
+        if (candidates.isEmpty()) {
+            candidates = allMappedColors;
         }
         double[][] candidateLabs = null;
         if (effectiveMetric == ColorMetric.CIELAB) {

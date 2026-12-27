@@ -1,5 +1,8 @@
 package com.example.autopalette.client.config;
 
+import com.example.autopalette.client.palette.PaletteFilterHelper;
+import com.example.autopalette.client.util.ImageSplitter;
+import com.example.autopalette.client.util.ProgressMilestoneTracker;
 import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
 import java.io.IOException;
@@ -78,6 +81,8 @@ public final class AutoPaletteConfig {
     public ContainerPos outputContainer = null;
     public String batchFolderRelative = "";
     public int batchStartIndex = 0;
+    public boolean batchCustomSelectionActive = false;
+    public List<String> batchSelectedFiles = new ArrayList<>();
 
     // Image & Palette settings
     public String ditheringModeId = "FLOYD_STEINBERG";
@@ -88,6 +93,12 @@ public final class AutoPaletteConfig {
     public int imageFitIndex = 0; // 0=Fit, 1=Fill, 2=Stretch
     public boolean dyesOnly = false;
     public int maxColorsIndex = 0; // 0=Unlimited, 1=32, 2=16, 3=8
+    public String materialFilterMode = "ALL"; // ALL, EXCLUDE, ALLOW_ONLY
+    public Set<String> disabledMaterialIds = new HashSet<>();
+    public Set<String> allowedMaterialIds = new HashSet<>();
+    public boolean allowCoalShading = true;
+    public boolean allowFeatherShading = true;
+    public boolean soundAlerts = true;
 
     // UI & Browser settings
     public int activeTab = 0; // 0=Settings, 1=Materials, 2=Auto
@@ -107,7 +118,13 @@ public final class AutoPaletteConfig {
     public boolean discordWebhookEnabled = false;
     public boolean discordNotifyOnFinish = true;
     public boolean discordNotifyOnMissingItem = true;
-    public boolean discordNotifyOnStop = false;
+    public boolean discordNotifyOnStop = true;
+    public boolean discordNotifyOnDisconnect = true;
+    public boolean discordNotifyOnStartNext = true;
+    public boolean discordNotifyBatchEvents = true;
+    public int discordProgressIntervalPercent = 50; // 0=Off, 50, 25, 20, 10
+    public int discordTimeIntervalMinutes = 0; // 0=Off, 5, 10, 15, 30, 60
+    public boolean discordPingOnProgress = false;
     public boolean discordIncludeStats = true;
     public String discordCustomUsername = "AutoPalette";
     public String discordMentionText = "";
@@ -188,6 +205,9 @@ public final class AutoPaletteConfig {
         this.canvasSizeIndex = Math.max(0, Math.min(2, this.canvasSizeIndex));
         this.imageFitIndex = Math.max(0, Math.min(2, this.imageFitIndex));
         this.maxColorsIndex = Math.max(0, Math.min(3, this.maxColorsIndex));
+        this.materialFilterMode = PaletteFilterHelper.normalizeMode(this.materialFilterMode);
+        this.disabledMaterialIds = sanitizeItemIdSet(this.disabledMaterialIds);
+        this.allowedMaterialIds = sanitizeItemIdSet(this.allowedMaterialIds);
         this.activeTab = Math.max(0, Math.min(2, this.activeTab));
         if (this.ditheringModeId == null || this.ditheringModeId.isBlank()) this.ditheringModeId = "FLOYD_STEINBERG";
         if (this.colorMetricId == null || this.colorMetricId.isBlank()) this.colorMetricId = "REDMEAN";
@@ -195,6 +215,21 @@ public final class AutoPaletteConfig {
         if (this.autoTitleCustomWord == null) this.autoTitleCustomWord = "";
         if (this.batchFolderRelative == null) this.batchFolderRelative = "";
         this.batchStartIndex = Math.max(0, this.batchStartIndex);
+        if (this.batchSelectedFiles == null) {
+            this.batchSelectedFiles = new ArrayList<>();
+        } else {
+            List<String> cleanedFiles = new ArrayList<>();
+            Set<String> seenLower = new HashSet<>();
+            for (String f : this.batchSelectedFiles) {
+                if (f == null || f.isBlank()) continue;
+                String trimmed = f.trim();
+                String lower = trimmed.toLowerCase(java.util.Locale.ROOT);
+                if (seenLower.add(lower)) {
+                    cleanedFiles.add(trimmed);
+                }
+            }
+            this.batchSelectedFiles = cleanedFiles;
+        }
         if (this.supplyContainers == null) {
             this.supplyContainers = new ArrayList<>();
         } else {
@@ -226,14 +261,32 @@ public final class AutoPaletteConfig {
             this.cachedNeededItemIds.add("minecraft:bone_meal");
         }
         if (this.discordWebhookUrl == null) this.discordWebhookUrl = "";
+        this.discordProgressIntervalPercent = ProgressMilestoneTracker.snapProgressInterval(this.discordProgressIntervalPercent);
+        this.discordTimeIntervalMinutes = ProgressMilestoneTracker.snapTimeInterval(this.discordTimeIntervalMinutes);
         if (this.discordCustomUsername == null || this.discordCustomUsername.isBlank()) this.discordCustomUsername = "AutoPalette";
         if (this.discordMentionText == null) this.discordMentionText = "";
-        this.splitterCols = Math.max(1, Math.min(10, this.splitterCols));
-        this.splitterRows = Math.max(1, Math.min(10, this.splitterRows));
+        this.splitterCols = Math.max(1, Math.min(ImageSplitter.MAX_GRID_DIM, this.splitterCols));
+        this.splitterRows = Math.max(1, Math.min(ImageSplitter.MAX_GRID_DIM, this.splitterRows));
         if (this.splitterFitMode == null || this.splitterFitMode.isBlank()) this.splitterFitMode = "FILL_CROP";
         if (this.splitterTileSize != 0 && this.splitterTileSize != 32 && this.splitterTileSize != 64 && this.splitterTileSize != 128) {
             this.splitterTileSize = 128;
         }
+    }
+
+    private static Set<String> sanitizeItemIdSet(Set<String> raw) {
+        Set<String> cleaned = new HashSet<>();
+        if (raw == null) {
+            return cleaned;
+        }
+        for (String id : raw) {
+            if (id == null || id.isBlank()) continue;
+            String trimmed = id.trim();
+            if ("minecraft:white_dye".equals(trimmed)) {
+                trimmed = "minecraft:bone_meal";
+            }
+            cleaned.add(trimmed);
+        }
+        return cleaned;
     }
 
     private static int snapTurboPreset(int value) {

@@ -122,10 +122,23 @@ public final class ContainerTransferPlanner {
             boolean needBlankCanvas,
             Set<String> preferredDepositItems
     ) {
+        return planSupplyTransfer(menuSlots, requiredForPainting, allPaletteItemIds, infinitePaint, needBlankCanvas, preferredDepositItems, 0);
+    }
+
+    public static List<TransferStep> planSupplyTransfer(
+            List<SlotSnapshot> menuSlots,
+            Map<String, Integer> requiredForPainting,
+            Set<String> allPaletteItemIds,
+            boolean infinitePaint,
+            boolean needBlankCanvas,
+            Set<String> preferredDepositItems,
+            int reserveEmptyPlayerSlots
+    ) {
         List<TransferStep> steps = new ArrayList<>();
         if (menuSlots == null || menuSlots.isEmpty()) {
             return steps;
         }
+        int reserve = Math.max(0, reserveEmptyPlayerSlots);
         Map<String, Integer> required = requiredForPainting == null ? Map.of() : requiredForPainting;
         Set<String> paletteIds = allPaletteItemIds == null ? Set.of() : allPaletteItemIds;
         Set<String> preferredDeposit = preferredDepositItems == null ? Set.of() : preferredDepositItems;
@@ -171,7 +184,7 @@ public final class ContainerTransferPlanner {
         Map<String, Integer> deficits = computeDeficits(required, playerCounts);
 
         // Estimate how many empty player slots are needed to pull matching deficits from THIS container
-        int slotsNeededForWithdraw = 0;
+        int slotsNeededForWithdraw = reserve;
         if (needBlankCanvas && containerHasCanvas) {
             slotsNeededForWithdraw++;
         }
@@ -228,11 +241,15 @@ public final class ContainerTransferPlanner {
             }
         }
 
+        // Keep reserve slots open whenever enough free slots exist; if only <= reserve exist,
+        // still allow pulling 1 item so the player can paint and offload before /artmap save.
+        int minEmptyToKeep = (reserve > 0 && emptyPlayerSlots.size() > reserve) ? reserve : 0;
+
         // Phase B: withdraw blank canvas (1 piece) if needed
         if (needBlankCanvas) {
             for (SlotSnapshot cs : containerSlots) {
                 if (cs.isEmpty() || !cs.isBlankCanvas()) continue;
-                if (emptyPlayerSlots.isEmpty()) break;
+                if (emptyPlayerSlots.size() <= minEmptyToKeep) break;
                 if (cs.count() == 1) {
                     emptyPlayerSlots.pollFirst();
                     steps.add(TransferStep.quickMove(cs.menuSlotIndex()));
@@ -264,7 +281,7 @@ public final class ContainerTransferPlanner {
                 if (cs.isEmpty() || !itemId.equals(cs.itemId())) continue;
 
                 if (infinitePaint || stillNeeded == 1) {
-                    if (emptyPlayerSlots.isEmpty()) {
+                    if (emptyPlayerSlots.size() <= minEmptyToKeep) {
                         break;
                     }
                     if (cs.count() == 1) {
@@ -278,18 +295,18 @@ public final class ContainerTransferPlanner {
                     break;
                 } else {
                     int stackable = partialPlayerSpace.getOrDefault(itemId, 0);
-                    if (stackable <= 0 && emptyPlayerSlots.isEmpty()) {
-                        break;
+                    int moved = cs.count();
+                    int overflow = Math.max(0, moved - stackable);
+                    int newSlots = (overflow + 63) / 64;
+                    if (newSlots > 0 && emptyPlayerSlots.size() - newSlots < minEmptyToKeep) {
+                        continue;
                     }
                     steps.add(TransferStep.quickMove(cs.menuSlotIndex()));
-                    int moved = cs.count();
                     stillNeeded -= moved;
                     if (moved <= stackable) {
                         partialPlayerSpace.put(itemId, stackable - moved);
                     } else {
-                        int overflow = moved - stackable;
                         partialPlayerSpace.put(itemId, 0);
-                        int newSlots = (overflow + 63) / 64;
                         for (int k = 0; k < newSlots && !emptyPlayerSlots.isEmpty(); k++) {
                             emptyPlayerSlots.pollFirst();
                         }
@@ -302,6 +319,128 @@ public final class ContainerTransferPlanner {
         }
 
         return steps;
+    }
+
+    /**
+     * Plans minimal deposits to free up to {@code slotsToFree} empty main-inventory slots
+     * (for example before {@code /artmap save}). Never touches personal non-palette items,
+     * blank canvases, or finished artworks.
+     */
+    public static List<TransferStep> planFreeSlotDeposit(
+            List<SlotSnapshot> menuSlots,
+            Set<String> allPaletteItemIds,
+            int slotsToFree
+    ) {
+        List<TransferStep> steps = new ArrayList<>();
+        if (menuSlots == null || menuSlots.isEmpty() || slotsToFree <= 0) {
+            return steps;
+        }
+        Set<String> paletteIds = allPaletteItemIds == null ? Set.of() : allPaletteItemIds;
+
+        int currentEmpty = 0;
+        int emptyContainerSlots = 0;
+        Set<String> containerItemIds = new HashSet<>();
+        Map<String, Integer> partialContainerSpace = new HashMap<>();
+        List<SlotSnapshot> playerSlots = new ArrayList<>();
+
+        for (SlotSnapshot s : menuSlots) {
+            if (s.isPlayerSlot()) {
+                playerSlots.add(s);
+                if (s.isEmpty()) {
+                    currentEmpty++;
+                }
+            } else {
+                if (s.isEmpty()) {
+                    emptyContainerSlots++;
+                } else {
+                    containerItemIds.add(s.itemId());
+                    if (s.count() < 64) {
+                        partialContainerSpace.merge(s.itemId(), 64 - s.count(), Integer::sum);
+                    }
+                }
+            }
+        }
+
+        int needed = slotsToFree - currentEmpty;
+        if (needed <= 0) {
+            return steps;
+        }
+
+        Set<Integer> usedPlayerSlots = new HashSet<>();
+        int[] boxState = {emptyContainerSlots};
+
+        // Pass 1: palette dyes already present in this container
+        for (SlotSnapshot ps : playerSlots) {
+            if (needed <= 0) break;
+            if (!isDepositableForRoom(ps, paletteIds, false)) continue;
+            if (!containerItemIds.contains(ps.itemId())) continue;
+            if (tryDepositOneStack(ps, partialContainerSpace, boxState, steps, usedPlayerSlots)) {
+                needed--;
+            }
+        }
+
+        // Pass 2: any other palette dye
+        for (SlotSnapshot ps : playerSlots) {
+            if (needed <= 0) break;
+            if (usedPlayerSlots.contains(ps.menuSlotIndex())) continue;
+            if (!isDepositableForRoom(ps, paletteIds, false)) continue;
+            if (tryDepositOneStack(ps, partialContainerSpace, boxState, steps, usedPlayerSlots)) {
+                needed--;
+            }
+        }
+
+        // Pass 3 (last resort): protected shading/bucket tools
+        for (SlotSnapshot ps : playerSlots) {
+            if (needed <= 0) break;
+            if (usedPlayerSlots.contains(ps.menuSlotIndex())) continue;
+            if (!isDepositableForRoom(ps, paletteIds, true)) continue;
+            if (tryDepositOneStack(ps, partialContainerSpace, boxState, steps, usedPlayerSlots)) {
+                needed--;
+            }
+        }
+
+        return steps;
+    }
+
+    private static boolean isDepositableForRoom(SlotSnapshot ps, Set<String> paletteIds, boolean allowProtectedTools) {
+        if (ps.isEmpty() || ps.isBlankCanvas() || ps.isFinishedArtwork()) {
+            return false;
+        }
+        String id = ps.itemId();
+        boolean isTool = PROTECTED_TOOLS.contains(id);
+        if (allowProtectedTools) {
+            return isTool;
+        }
+        return paletteIds.contains(id) && !isTool;
+    }
+
+    private static boolean tryDepositOneStack(
+            SlotSnapshot ps,
+            Map<String, Integer> partialContainerSpace,
+            int[] boxState,
+            List<TransferStep> steps,
+            Set<Integer> usedPlayerSlots
+    ) {
+        String id = ps.itemId();
+        int stackableInBox = partialContainerSpace.getOrDefault(id, 0);
+        if (stackableInBox >= ps.count()) {
+            steps.add(TransferStep.depositQuickMove(ps.menuSlotIndex()));
+            partialContainerSpace.put(id, stackableInBox - ps.count());
+            usedPlayerSlots.add(ps.menuSlotIndex());
+            return true;
+        }
+        if (boxState[0] > 0) {
+            int overflow = ps.count() - stackableInBox;
+            int slotsUsed = (overflow + 63) / 64;
+            if (slotsUsed <= boxState[0]) {
+                steps.add(TransferStep.depositQuickMove(ps.menuSlotIndex()));
+                partialContainerSpace.put(id, Math.max(0, slotsUsed * 64 - overflow));
+                boxState[0] -= slotsUsed;
+                usedPlayerSlots.add(ps.menuSlotIndex());
+                return true;
+            }
+        }
+        return false;
     }
 
     public static List<TransferStep> planOutputDeposit(

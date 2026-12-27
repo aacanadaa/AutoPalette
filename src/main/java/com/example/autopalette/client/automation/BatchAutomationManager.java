@@ -5,13 +5,17 @@ import com.example.autopalette.client.painter.AutoPainter;
 import com.example.autopalette.client.palette.ArtMapPalette;
 import com.example.autopalette.client.palette.DitherEngine;
 import com.example.autopalette.client.state.ArtMapCache;
+import com.example.autopalette.client.util.DiscordWebhookNotifier;
 import com.example.autopalette.client.util.ImageFileHelper;
+import com.example.autopalette.client.util.ProgressMilestoneTracker;
+import com.example.autopalette.client.util.SessionAlertHelper;
 import java.nio.file.Path;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Deque;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -19,6 +23,7 @@ import java.util.Set;
 import net.minecraft.client.DeltaTracker;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
+import net.minecraft.client.multiplayer.ServerData;
 import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
@@ -84,7 +89,8 @@ public final class BatchAutomationManager implements AutoPainter.CompletionListe
 
     private enum ContainerPurpose {
         SUPPLY,
-        OUTPUT
+        OUTPUT,
+        MAKE_SAVE_ROOM
     }
 
     private final Minecraft client = Minecraft.getInstance();
@@ -92,6 +98,9 @@ public final class BatchAutomationManager implements AutoPainter.CompletionListe
     private boolean active = false;
     private boolean paused = false;
     private boolean isBatchMode = false;
+    private boolean isCustomSelectionBatch = false;
+    private boolean pendingSaveAfterMount = false;
+    private int saveRoomAttempts = 0;
     private State state = State.IDLE;
     private State afterDismountState = State.OPEN_CONTAINER;
     private State afterWaitState = State.PREPARE_NEXT;
@@ -124,6 +133,9 @@ public final class BatchAutomationManager implements AutoPainter.CompletionListe
     private final Deque<AutoPaletteConfig.ContainerPos> pendingContainers = new ArrayDeque<>();
     private AutoPaletteConfig.ContainerPos activeContainerPos = null;
     private ContainerPurpose activeContainerPurpose = ContainerPurpose.SUPPLY;
+    private static final int MAX_UNMATCHED_RETRIES = 3;
+    private static final long PER_TILE_OVERHEAD_MS = 8_000L;
+
     private final Deque<ContainerTransferPlanner.TransferStep> pendingTransfers = new ArrayDeque<>();
     private int splitSubStep = 0;
     private int activeSplitDst = -1;
@@ -131,7 +143,40 @@ public final class BatchAutomationManager implements AutoPainter.CompletionListe
     private int mountRetries = 0;
     private int dismountRetries = 0;
 
+    // Batch metrics, ETA & non-blocking error log
+    private int batchInitialStartIndex = 0;
+    private long batchStartMillis = 0L;
+    private long currentPaintingStartMillis = 0L;
+    private int currentPaintingTotalPasses = 0;
+    private int currentPaintingInitialPixels = 0;
+    private int currentPaintingUnmatchedRemaining = 0;
+    private int unmatchedRetryCount = 0;
+    private boolean pendingSurgicalRetry = false;
+    private final List<String> batchErrors = new ArrayList<>();
+    private final List<Long> completedPaintingDurationsMs = new ArrayList<>();
+    private final ProgressMilestoneTracker batchMilestoneTracker = new ProgressMilestoneTracker();
+    private int dismountedPaintingTicks = 0;
+    private int midPaintingRemountAttempts = 0;
+
     private BatchAutomationManager() {
+    }
+
+    public static int clampBatchStartIndex(int requested, int totalCount) {
+        return BatchQueueHelper.clampBatchStartIndex(requested, totalCount);
+    }
+
+    public static String formatUnmatchedErrorEntry(
+            int oneBasedIndex,
+            String fileName,
+            String title,
+            int remainingPixels,
+            Map<String, Integer> remainingMaterials
+    ) {
+        return BatchQueueHelper.formatUnmatchedErrorEntry(oneBasedIndex, fileName, title, remainingPixels, remainingMaterials);
+    }
+
+    private static String formatTopMaterialIds(Map<String, Integer> materials, int limit) {
+        return BatchQueueHelper.formatTopMaterialIds(materials, limit);
     }
 
     public boolean isActive() {
@@ -158,6 +203,84 @@ public final class BatchAutomationManager implements AutoPainter.CompletionListe
         return this.queue.size();
     }
 
+    public String getCurrentFileName() {
+        return this.currentFileName();
+    }
+
+    public String getBatchProgressLabel() {
+        if (!this.isBatchMode || this.queue.isEmpty()) {
+            return "";
+        }
+        return "#" + Math.min(this.queue.size(), this.currentIndex + 1) + "/" + this.queue.size();
+    }
+
+    public String getResumeHint() {
+        if (!this.isBatchMode || this.queue.isEmpty()) {
+            return "";
+        }
+        if (this.isCustomSelectionBatch) {
+            return "Remaining selected files are saved — reopen Auto tab to resume.";
+        }
+        return "Resume from #" + Math.min(this.queue.size(), this.currentIndex + 1) + " in Auto tab.";
+    }
+
+    public long getActiveElapsedMillis() {
+        if (this.isBatchMode && this.batchStartMillis > 0L) {
+            return Math.max(0L, System.currentTimeMillis() - this.batchStartMillis);
+        }
+        if (this.currentPaintingStartMillis > 0L) {
+            return Math.max(0L, System.currentTimeMillis() - this.currentPaintingStartMillis);
+        }
+        return AutoPainter.INSTANCE.getActiveElapsedMillis();
+    }
+
+    public List<String> getLastBatchErrors() {
+        return List.copyOf(this.batchErrors);
+    }
+
+    public long getCurrentPaintingEtaMillis() {
+        if (this.state == State.PAINTING && AutoPainter.INSTANCE.isActive()) {
+            return AutoPainter.INSTANCE.getEstimatedRemainingMillis();
+        }
+        AutoPaletteConfig cfg = AutoPaletteConfig.get();
+        int res = ArtMapCache.CANVAS_SIZES[cfg.canvasSizeIndex];
+        int shades = Math.max(1, ArtMapCache.INSTANCE.getUniqueColorCount());
+        return EtaPredictor.estimateStaticPaintingMillis(
+                res, shades, cfg.speedMode, cfg.drawDelayTicks, cfg.turboClicksPerTick, cfg.turboFlowLines
+        );
+    }
+
+    public long getBatchRemainingEtaMillis() {
+        if (!this.active || this.queue.isEmpty()) {
+            return -1L;
+        }
+        long curEta = this.getCurrentPaintingEtaMillis();
+        if (curEta < 0L) {
+            return -1L;
+        }
+        int remainingAfterCurrent = Math.max(0, this.queue.size() - (this.currentIndex + 1));
+        AutoPaletteConfig cfg = AutoPaletteConfig.get();
+        int res = ArtMapCache.CANVAS_SIZES[cfg.canvasSizeIndex];
+        int shades = Math.max(1, ArtMapCache.INSTANCE.getUniqueColorCount());
+        long staticEst = EtaPredictor.estimateStaticPaintingMillis(
+                res, shades, cfg.speedMode, cfg.drawDelayTicks, cfg.turboClicksPerTick, cfg.turboFlowLines
+        );
+        long fallbackPerTileMs = staticEst;
+        if (this.state == State.PAINTING && AutoPainter.INSTANCE.isActive() && AutoPainter.INSTANCE.getProgressPercent() >= 5) {
+            long elapsed = this.currentPaintingStartMillis > 0L
+                    ? Math.max(0L, System.currentTimeMillis() - this.currentPaintingStartMillis)
+                    : 0L;
+            fallbackPerTileMs = Math.max(staticEst > 0L ? staticEst / 4L : 1000L, elapsed + curEta);
+        }
+        return EtaPredictor.estimateBatchRemainingMillis(
+                curEta,
+                remainingAfterCurrent,
+                this.completedPaintingDurationsMs,
+                fallbackPerTileMs,
+                PER_TILE_OVERHEAD_MS
+        );
+    }
+
     public int getOverallProgressPercent() {
         if (!this.active || this.queue.isEmpty()) {
             return 0;
@@ -169,24 +292,53 @@ public final class BatchAutomationManager implements AutoPainter.CompletionListe
         return Math.min(100, Math.max(0, (base + cur) / this.queue.size()));
     }
 
+    /**
+     * Checks strictly the 36 main inventory slots (hotbar 0..8 + main 9..35),
+     * excluding armor and offhand slots.
+     */
+    public static boolean hasEmptyMainInventorySlot(LocalPlayer player) {
+        if (player == null) {
+            return false;
+        }
+        for (int i = 0; i < 36; i++) {
+            if (player.getInventory().getItem(i).isEmpty()) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     public boolean startFolderBatch(Path folder) {
         if (this.client.player == null || this.client.level == null) {
             return false;
         }
-        List<Path> images = ImageFileHelper.listImagesInFolder(folder);
-        if (images.isEmpty()) {
+        List<Path> allImages = ImageFileHelper.listImagesInFolder(folder);
+        if (allImages.isEmpty()) {
             this.client.player.sendSystemMessage(Component.literal("§c[AutoPalette] No supported images found in selected folder."));
             return false;
         }
         AutoPaletteConfig cfg = AutoPaletteConfig.get();
-        int startIdx = Math.max(0, Math.min(images.size() - 1, cfg.batchStartIndex));
-        return beginQueue(images, startIdx, true);
+        if (cfg.batchCustomSelectionActive) {
+            List<Path> selected = BatchQueueHelper.resolveBatchQueue(allImages, true, cfg.batchSelectedFiles, 0);
+            if (selected.isEmpty()) {
+                this.client.player.sendSystemMessage(Component.literal(
+                        "§c[AutoPalette] No artmaps selected in folder! Use checkboxes or Pick to select at least 1."
+                ));
+                return false;
+            }
+            this.isCustomSelectionBatch = true;
+            return beginQueue(selected, 0, true);
+        }
+        this.isCustomSelectionBatch = false;
+        int startIdx = clampBatchStartIndex(cfg.batchStartIndex, allImages.size());
+        return beginQueue(allImages, startIdx, true);
     }
 
     public boolean startSingleAutomated(Path imagePath) {
         if (this.client.player == null || this.client.level == null || imagePath == null) {
             return false;
         }
+        this.isCustomSelectionBatch = false;
         return beginQueue(List.of(imagePath.toAbsolutePath().normalize()), 0, false);
     }
 
@@ -206,7 +358,23 @@ public final class BatchAutomationManager implements AutoPainter.CompletionListe
 
         this.queue.clear();
         this.queue.addAll(images);
-        this.currentIndex = Math.max(0, Math.min(images.size() - 1, startIndex));
+        this.currentIndex = clampBatchStartIndex(startIndex, images.size());
+        this.batchInitialStartIndex = this.currentIndex;
+        this.batchStartMillis = System.currentTimeMillis();
+        this.currentPaintingStartMillis = this.batchStartMillis;
+        this.currentPaintingTotalPasses = 0;
+        this.currentPaintingInitialPixels = 0;
+        this.currentPaintingUnmatchedRemaining = 0;
+        this.unmatchedRetryCount = 0;
+        this.pendingSurgicalRetry = false;
+        this.pendingSaveAfterMount = false;
+        this.saveRoomAttempts = 0;
+        this.batchErrors.clear();
+        this.completedPaintingDurationsMs.clear();
+        this.batchMilestoneTracker.resetSession(this.batchStartMillis);
+        this.dismountedPaintingTicks = 0;
+        this.midPaintingRemountAttempts = 0;
+
         this.isBatchMode = batchMode;
         this.usedTitlesLower.clear();
         this.active = true;
@@ -218,6 +386,7 @@ public final class BatchAutomationManager implements AutoPainter.CompletionListe
         this.pendingContainers.clear();
         this.pendingTransfers.clear();
         this.splitSubStep = 0;
+        this.activeSplitDst = -1;
         this.waitTicks = 0;
         this.stateTicks = 0;
         this.clickCooldownTicks = 0;
@@ -225,11 +394,39 @@ public final class BatchAutomationManager implements AutoPainter.CompletionListe
         this.statusText = batchMode
                 ? "Batch starting (" + (this.currentIndex + 1) + "/" + this.queue.size() + ")..."
                 : "Preparing...";
+        SessionAlertHelper.markRunStarted();
+        SessionAlertHelper.updateSnapshotFromActiveJobs();
         player.sendSystemMessage(Component.literal(
                 batchMode
                         ? "§d[AutoPalette] Starting folder batch (" + (this.queue.size() - this.currentIndex) + " images, starting at #" + (this.currentIndex + 1) + ")..."
                         : "§d[AutoPalette] Starting automated painting..."
         ));
+
+        if (batchMode) {
+            AutoPaletteConfig cfg = AutoPaletteConfig.get();
+            int remainingInBatch = this.queue.size() - this.currentIndex;
+            long totalEtaMs = this.getBatchRemainingEtaMillis();
+            Map<String, String> fields = new LinkedHashMap<>();
+            fields.put("Range", "#" + (this.currentIndex + 1) + "–#" + this.queue.size() + " (" + remainingInBatch + " images)");
+            if (totalEtaMs > 0L) {
+                fields.put("Est. Total Time", "~" + EtaPredictor.formatEtaShort(totalEtaMs)
+                        + " · " + EtaPredictor.discordTimestampWithRelative(System.currentTimeMillis() + totalEtaMs));
+            }
+            fields.put("Mode", "Infinite Paint: " + (cfg.infinitePaint ? "ON" : "OFF")
+                    + " · Offhand Canvas: " + (cfg.autoOffhandCanvas ? "ON" : "OFF")
+                    + " · Auto Title: " + (cfg.autoTitleEnabled ? "ON" : "OFF"));
+            fields.put("Containers", cfg.supplyContainers.size() + " Supply · " + (cfg.outputContainer != null ? "1 Output" : "No Output"));
+            String startFile = this.queue.get(this.currentIndex).getFileName().toString();
+            DiscordWebhookNotifier.sendAutomationLog(
+                    "Folder Batch Started",
+                    "Starting batch from **" + startFile + "**"
+                            + ((cfg.batchFolderRelative != null && !cfg.batchFolderRelative.isBlank())
+                            ? " in `images/" + cfg.batchFolderRelative + "`" : " in `images/`") + ".",
+                    0x9B59B6,
+                    fields,
+                    false
+            );
+        }
         return true;
     }
 
@@ -253,17 +450,77 @@ public final class BatchAutomationManager implements AutoPainter.CompletionListe
 
     public void stopByUser() {
         boolean wasActive = this.active;
+        String fileName = this.currentFileName();
+        String batchLabel = this.getBatchProgressLabel();
+        long elapsedMs = this.getActiveElapsedMillis();
+        int donePx = AutoPainter.INSTANCE.isActive() ? AutoPainter.INSTANCE.getCompletedPixels() : 0;
+        int totalPx = AutoPainter.INSTANCE.isActive() ? AutoPainter.INSTANCE.getTotalPixels() : 0;
+        String playerName = this.getPlayerName();
+        String serverName = this.getServerName();
         this.cleanupAndStop("Stopped by user");
-        if (wasActive && this.client.player != null) {
-            this.client.player.sendSystemMessage(Component.literal("§e[AutoPalette] Automation stopped."));
+        if (wasActive) {
+            DiscordWebhookNotifier.sendStopped(fileName, "Stopped by user", donePx, totalPx, elapsedMs, batchLabel, playerName, serverName);
+            if (this.client.player != null) {
+                this.client.player.sendSystemMessage(Component.literal("§e[AutoPalette] Automation stopped."));
+            }
         }
+    }
+
+    public void stopSilently(String reason) {
+        this.cleanupAndStop(reason);
     }
 
     private void stopWithError(String message) {
         if (this.client.player != null) {
             this.client.player.sendSystemMessage(Component.literal("§c[AutoPalette] " + message));
         }
+        Map<String, String> fields = new LinkedHashMap<>();
+        if (this.active && !this.queue.isEmpty()) {
+            fields.put("Painting", "#" + (this.currentIndex + 1) + "/" + this.queue.size() + " (" + this.currentFileName() + ")");
+        }
+        if (!this.batchErrors.isEmpty()) {
+            fields.put("Prior Errors", String.valueOf(this.batchErrors.size()));
+        }
+        String playerName = this.getPlayerName();
+        if (!playerName.isBlank()) {
+            fields.put("Player", playerName);
+        }
+        String serverName = this.getServerName();
+        if (!serverName.isBlank()) {
+            fields.put("Server", serverName);
+        }
+        DiscordWebhookNotifier.sendAutomationLog(
+                "Automation Stopped — Error",
+                message,
+                0xFF5555,
+                fields,
+                true
+        );
+        SessionAlertHelper.playAlertSound();
         this.cleanupAndStop(message);
+    }
+
+    private String currentFileName() {
+        if (this.currentIndex >= 0 && this.currentIndex < this.queue.size()) {
+            return this.queue.get(this.currentIndex).getFileName().toString();
+        }
+        String sel = ArtMapCache.INSTANCE.getSelectedImageName();
+        return (sel == null || sel.isBlank()) ? "Artwork" : sel;
+    }
+
+    public String getPlayerName() {
+        return this.client.player != null ? this.client.player.getName().getString() : "";
+    }
+
+    public String getServerName() {
+        ServerData serverData = this.client.getCurrentServer();
+        if (serverData != null) {
+            return serverData.name + " (" + serverData.ip + ")";
+        }
+        if (this.client.getSingleplayerServer() != null) {
+            return "Singleplayer: " + this.client.getSingleplayerServer().getWorldData().getLevelName();
+        }
+        return "Singleplayer";
     }
 
     private void cleanupAndStop(String reason) {
@@ -273,6 +530,10 @@ public final class BatchAutomationManager implements AutoPainter.CompletionListe
         this.pendingContainers.clear();
         this.pendingTransfers.clear();
         this.splitSubStep = 0;
+        this.pendingSaveAfterMount = false;
+        this.saveRoomAttempts = 0;
+        this.dismountedPaintingTicks = 0;
+        this.midPaintingRemountAttempts = 0;
         if (AutoPainter.INSTANCE.isActive()) {
             AutoPainter.INSTANCE.stopPainting();
         }
@@ -288,6 +549,7 @@ public final class BatchAutomationManager implements AutoPainter.CompletionListe
             this.restoreCanvasOffhandSafety(player);
         }
         this.statusText = reason == null ? "Idle" : reason;
+        SessionAlertHelper.updateSnapshotFromActiveJobs();
     }
 
     private void restoreCanvasOffhandSafety(LocalPlayer player) {
@@ -316,8 +578,39 @@ public final class BatchAutomationManager implements AutoPainter.CompletionListe
         }
         LocalPlayer player = this.client.player;
         if (player == null || this.client.level == null || this.client.gameMode == null) {
-            this.cleanupAndStop("Disconnected");
+            SessionAlertHelper.onPlayDisconnect("Disconnected from world");
             return;
+        }
+        if (!player.isAlive()) {
+            this.stopWithError("Player died while automating.");
+            return;
+        }
+        AutoPaletteConfig cfg = AutoPaletteConfig.get();
+        if (cfg.discordTimeIntervalMinutes > 0
+                && this.batchMilestoneTracker.checkTimedInterval(cfg.discordTimeIntervalMinutes, System.currentTimeMillis())) {
+            boolean painting = this.state == State.PAINTING && AutoPainter.INSTANCE.isActive();
+            int pct = painting ? AutoPainter.INSTANCE.getProgressPercent() : this.getOverallProgressPercent();
+            int donePx = painting ? AutoPainter.INSTANCE.getCompletedPixels() : 0;
+            int totalPx = painting ? AutoPainter.INSTANCE.getTotalPixels() : 0;
+            int pass = painting ? AutoPainter.INSTANCE.getCurrentPass() : 1;
+            double pps = painting ? AutoPainter.INSTANCE.getPixelsPerSecond() : 0.0;
+            long pEta = painting ? AutoPainter.INSTANCE.getEstimatedRemainingMillis() : -1L;
+            long bEta = this.isBatchMode ? this.getBatchRemainingEtaMillis() : pEta;
+            DiscordWebhookNotifier.sendTimedStatusUpdate(
+                    this.currentFileName(),
+                    this.statusText,
+                    pct,
+                    donePx,
+                    totalPx,
+                    pass,
+                    pps,
+                    this.getActiveElapsedMillis(),
+                    pEta,
+                    this.getBatchProgressLabel(),
+                    bEta,
+                    this.getPlayerName(),
+                    this.getServerName()
+            );
         }
         if (this.clickCooldownTicks > 0) {
             this.clickCooldownTicks--;
@@ -360,23 +653,67 @@ public final class BatchAutomationManager implements AutoPainter.CompletionListe
             AutoPaletteConfig cfg = AutoPaletteConfig.get();
             if (this.isBatchMode) {
                 cfg.batchStartIndex = 0;
+                if (this.isCustomSelectionBatch) {
+                    cfg.batchCustomSelectionActive = false;
+                    cfg.batchSelectedFiles.clear();
+                }
                 cfg.save();
             }
-            player.sendSystemMessage(Component.literal(
-                    this.isBatchMode
-                            ? "§a[AutoPalette] Batch finished! Completed all " + this.queue.size() + " paintings."
-                            : "§a[AutoPalette] Automated painting finished!"
-            ));
+            int completedInRun = Math.max(0, this.queue.size() - this.batchInitialStartIndex);
+            long totalElapsed = this.batchStartMillis > 0L ? Math.max(0L, System.currentTimeMillis() - this.batchStartMillis) : 0L;
+            if (this.batchErrors.isEmpty()) {
+                player.sendSystemMessage(Component.literal(
+                        this.isBatchMode
+                                ? "§a[AutoPalette] Batch finished! Completed all " + completedInRun + " painting(s) cleanly (" + DiscordWebhookNotifier.formatDuration(totalElapsed) + ")."
+                                : "§a[AutoPalette] Automated painting finished!"
+                ));
+            } else {
+                player.sendSystemMessage(Component.literal(
+                        "§e[AutoPalette] Finished with " + this.batchErrors.size() + " error(s)/warning(s):"
+                ));
+                for (String err : this.batchErrors) {
+                    player.sendSystemMessage(Component.literal("§c  • " + err));
+                }
+            }
+            if (this.isBatchMode) {
+                DiscordWebhookNotifier.sendBatchFinished(
+                        completedInRun,
+                        this.queue.size(),
+                        this.batchInitialStartIndex + 1,
+                        totalElapsed,
+                        this.batchErrors,
+                        this.getPlayerName(),
+                        this.getServerName()
+                );
+            }
             this.active = false;
             this.state = State.IDLE;
-            this.statusText = "Batch Finished";
+            this.statusText = this.batchErrors.isEmpty()
+                    ? "Batch Finished"
+                    : "Done (" + this.batchErrors.size() + " err)";
+            SessionAlertHelper.playSuccessSound();
+            SessionAlertHelper.updateSnapshotFromActiveJobs();
             return;
         }
 
         Path imagePath = this.queue.get(this.currentIndex);
         boolean loaded = ArtMapCache.INSTANCE.selectImage(imagePath);
         if (!loaded || !ArtMapCache.INSTANCE.hasActiveArtMap()) {
-            this.stopWithError("Failed to load image: " + imagePath.getFileName());
+            String loadErr = "#" + (this.currentIndex + 1) + " " + imagePath.getFileName() + ": failed to load image";
+            if (this.isBatchMode) {
+                this.batchErrors.add(loadErr);
+                player.sendSystemMessage(Component.literal("§e[AutoPalette] " + loadErr + " — skipping to next."));
+                DiscordWebhookNotifier.sendAutomationLog(
+                        "Skipped Unreadable Image",
+                        loadErr,
+                        0xFFAA00,
+                        Map.of("Queue", "#" + (this.currentIndex + 1) + "/" + this.queue.size()),
+                        false
+                );
+                this.advanceToNextImage(player);
+            } else {
+                this.stopWithError("Failed to load image: " + imagePath.getFileName());
+            }
             return;
         }
 
@@ -396,6 +733,38 @@ public final class BatchAutomationManager implements AutoPainter.CompletionListe
         this.midPaintingRestock = false;
         this.lastRestockSignature = "";
         this.restockRepeatsForState = 0;
+        this.unmatchedRetryCount = 0;
+        this.pendingSurgicalRetry = false;
+        this.pendingSaveAfterMount = false;
+        this.saveRoomAttempts = 0;
+        this.dismountedPaintingTicks = 0;
+        this.midPaintingRemountAttempts = 0;
+        this.currentPaintingStartMillis = System.currentTimeMillis();
+        this.currentPaintingTotalPasses = 0;
+        this.currentPaintingInitialPixels = 0;
+        this.currentPaintingUnmatchedRemaining = 0;
+
+        int res = ArtMapCache.CANVAS_SIZES[cfg.canvasSizeIndex];
+        DitherEngine.DitheringMode ditherMode = DitherEngine.DitheringMode.byId(cfg.ditheringModeId);
+        int uniqueShades = Math.max(1, ArtMapCache.INSTANCE.getUniqueColorCount());
+        long estPaintingMs = EtaPredictor.estimateStaticPaintingMillis(
+                res, uniqueShades, cfg.speedMode, cfg.drawDelayTicks, cfg.turboClicksPerTick, cfg.turboFlowLines
+        );
+        long estBatchEtaMs = this.isBatchMode ? this.getBatchRemainingEtaMillis() : estPaintingMs;
+        DiscordWebhookNotifier.sendStartingPainting(
+                fileName,
+                this.activeSaveTitle,
+                this.currentIndex + 1,
+                this.queue.size(),
+                res,
+                ditherMode.displayName,
+                ArtMapCache.INSTANCE.getMaterialsList().size(),
+                cfg.getSpeedLabel(),
+                estPaintingMs,
+                estBatchEtaMs,
+                this.getPlayerName(),
+                this.getServerName()
+        );
 
         Map<String, Integer> pixelCounts = new HashMap<>();
         for (ArtMapCache.MaterialEntry entry : ArtMapCache.INSTANCE.getMaterialsList()) {
@@ -539,8 +908,12 @@ public final class BatchAutomationManager implements AutoPainter.CompletionListe
             snapLookToward(player, center);
         }
 
-        this.statusText = prefix() + (this.activeContainerPurpose == ContainerPurpose.OUTPUT ? "Depositing art " : "Opening ")
-                + this.activeContainerPos.shortCoords();
+        String openVerb = switch (this.activeContainerPurpose) {
+            case OUTPUT -> "Depositing art ";
+            case MAKE_SAVE_ROOM -> "Freeing slot ";
+            case SUPPLY -> "Opening ";
+        };
+        this.statusText = prefix() + openVerb + this.activeContainerPos.shortCoords();
         this.client.gameMode.useItemOn(player, InteractionHand.MAIN_HAND, new BlockHitResult(center, face, pos, false));
         this.containerOpenSent = true;
         this.state = State.WAIT_CONTAINER_OPEN;
@@ -586,6 +959,8 @@ public final class BatchAutomationManager implements AutoPainter.CompletionListe
                 List<ContainerTransferPlanner.TransferStep> plan;
                 if (this.activeContainerPurpose == ContainerPurpose.OUTPUT) {
                     plan = ContainerTransferPlanner.planOutputDeposit(snapshots, this.preExistingMapIds);
+                } else if (this.activeContainerPurpose == ContainerPurpose.MAKE_SAVE_ROOM) {
+                    plan = ContainerTransferPlanner.planFreeSlotDeposit(snapshots, getAllPaletteItemIds(), 1);
                 } else {
                     Set<String> paletteIds = getAllPaletteItemIds();
                     plan = ContainerTransferPlanner.planSupplyTransfer(
@@ -594,7 +969,8 @@ public final class BatchAutomationManager implements AutoPainter.CompletionListe
                             paletteIds,
                             cfg.infinitePaint,
                             this.currentNeedBlankCanvas,
-                            Set.of()
+                            Set.of(),
+                            1
                     );
                 }
                 this.pendingTransfers.addAll(plan);
@@ -678,6 +1054,24 @@ public final class BatchAutomationManager implements AutoPainter.CompletionListe
             this.returnCarriedItemSafely(player, player.containerMenu);
             player.closeContainer();
             this.waitTicks = 3;
+        }
+
+        if (this.activeContainerPurpose == ContainerPurpose.MAKE_SAVE_ROOM) {
+            if (hasEmptyMainInventorySlot(player)) {
+                this.pendingContainers.clear();
+                this.state = State.MOUNT_EASEL;
+                this.stateTicks = 0;
+                return;
+            }
+            if (!this.pendingContainers.isEmpty()) {
+                this.state = State.OPEN_CONTAINER;
+                this.stateTicks = 0;
+                return;
+            }
+            this.pendingSaveAfterMount = false;
+            this.stopWithError("Inventory full (0/36 main slots free) — could not free space in Supply containers! Skipped /artmap save '"
+                    + this.activeSaveTitle + "' so artmap won't drop & despawn.");
+            return;
         }
 
         if (this.activeContainerPurpose == ContainerPurpose.OUTPUT) {
@@ -866,10 +1260,20 @@ public final class BatchAutomationManager implements AutoPainter.CompletionListe
 
     private void tickWaitEaselMount(LocalPlayer player) {
         ItemFrame frame = this.findEaselFrameNear(this.easelAnchorPos, 4.5);
-        if (player.isPassenger() && frame != null && getLiveMapColors(frame) != null) {
-            this.waitTicks = 4;
-            this.launchAutoPainter();
-            return;
+        if (player.isPassenger() && frame != null) {
+            if (this.pendingSaveAfterMount) {
+                this.pendingSaveAfterMount = false;
+                this.waitTicks = 4;
+                this.afterWaitState = State.SEND_SAVE;
+                this.state = State.WAIT_BETWEEN_STEPS;
+                this.stateTicks = 0;
+                return;
+            }
+            if (getLiveMapColors(frame) != null) {
+                this.waitTicks = 4;
+                this.launchAutoPainter();
+                return;
+            }
         }
         if (this.stateTicks == 20 && this.mountRetries < 1 && frame != null) {
             this.mountRetries++;
@@ -907,19 +1311,118 @@ public final class BatchAutomationManager implements AutoPainter.CompletionListe
                 mode.displayName,
                 allowPartial,
                 externalSave,
+                this.pendingSurgicalRetry,
                 this
         );
+        if (this.currentPaintingInitialPixels == 0) {
+            this.currentPaintingInitialPixels = AutoPainter.INSTANCE.getTotalPixelsOverallInitial();
+        }
     }
 
     private void tickPainting() {
         if (AutoPainter.INSTANCE.isActive()) {
+            LocalPlayer player = this.client.player;
+            if (player != null && !AutoPainter.INSTANCE.isPaused()) {
+                if (!player.isPassenger()) {
+                    this.dismountedPaintingTicks++;
+                    if (this.dismountedPaintingTicks >= 20) {
+                        this.dismountedPaintingTicks = 0;
+                        if (this.midPaintingRemountAttempts < 3) {
+                            this.midPaintingRemountAttempts++;
+                            AutoPainter.INSTANCE.stopPaintingSilently();
+                            String fileName = this.currentFileName();
+                            player.sendSystemMessage(Component.literal(
+                                    "§e[AutoPalette] Dismounted from easel — auto-remounting ("
+                                            + this.midPaintingRemountAttempts + "/3)..."
+                            ));
+                            Map<String, String> fields = new LinkedHashMap<>();
+                            fields.put("Painting", (this.isBatchMode ? this.getBatchProgressLabel() + " · " : "") + fileName);
+                            fields.put("Attempt", this.midPaintingRemountAttempts + "/3");
+                            DiscordWebhookNotifier.sendAutomationLog(
+                                    "Auto-Remounting Easel",
+                                    "Player left the easel while painting. Attempting automatic remount to continue.",
+                                    0xFFCC33,
+                                    fields,
+                                    false
+                            );
+                            this.statusText = prefix() + "Remounting (" + this.midPaintingRemountAttempts + "/3)...";
+                            this.state = State.MOUNT_EASEL;
+                            this.stateTicks = 0;
+                            return;
+                        }
+                        this.stopWithError("Dismounted from easel 3 times — stopping for safety.");
+                        return;
+                    }
+                } else {
+                    this.dismountedPaintingTicks = 0;
+                }
+            }
             this.statusText = prefix() + AutoPainter.INSTANCE.getStatusText();
             return;
         }
         // AutoPainter finished/restocked/stopped via CompletionListener callbacks.
     }
 
+    private void beginSaveFlow(LocalPlayer player) {
+        if (player == null) {
+            this.cleanupAndStop("Disconnected");
+            return;
+        }
+        if (hasEmptyMainInventorySlot(player)) {
+            if (player.isPassenger()) {
+                this.pendingSaveAfterMount = false;
+                this.state = State.SEND_SAVE;
+                this.stateTicks = 0;
+            } else {
+                this.pendingSaveAfterMount = true;
+                this.state = State.MOUNT_EASEL;
+                this.stateTicks = 0;
+            }
+            return;
+        }
+        this.saveRoomAttempts++;
+        if (this.saveRoomAttempts > 2) {
+            this.pendingSaveAfterMount = false;
+            this.stopWithError("Inventory still full (0/36 main slots free) — skipped /artmap save '"
+                    + this.activeSaveTitle + "' so artmap won't drop & despawn!");
+            return;
+        }
+        this.queueSupplyContainers(player, ContainerPurpose.MAKE_SAVE_ROOM, State.MOUNT_EASEL);
+        if (!this.pendingContainers.isEmpty()) {
+            this.pendingSaveAfterMount = true;
+            player.sendSystemMessage(Component.literal(
+                    "§e[AutoPalette] Inventory full (0/36 free) — offloading 1 dye to Supply before /artmap save..."
+            ));
+            Map<String, String> fields = new LinkedHashMap<>();
+            fields.put("Painting", (this.isBatchMode ? "#" + (this.currentIndex + 1) + "/" + this.queue.size() + " · " : "") + this.currentFileName());
+            fields.put("Title", this.activeSaveTitle);
+            fields.put("Attempt", this.saveRoomAttempts + "/2");
+            DiscordWebhookNotifier.sendAutomationLog(
+                    "Freeing Slot Before Save",
+                    "Main inventory is full (0/36 slots free, armor/offhand excluded). Offloading 1 item before `/artmap save`.",
+                    0xFFCC33,
+                    fields,
+                    false
+            );
+            this.transitionToContainerTrip(player);
+        } else {
+            this.pendingSaveAfterMount = false;
+            this.stopWithError("Inventory full (0/36 main slots free) — skipped /artmap save '"
+                    + this.activeSaveTitle + "' so artmap won't drop & despawn! Free 1 slot and save manually.");
+        }
+    }
+
     private void tickSendSave(LocalPlayer player) {
+        if (!hasEmptyMainInventorySlot(player)) {
+            this.beginSaveFlow(player);
+            return;
+        }
+        if (!player.isPassenger()) {
+            this.pendingSaveAfterMount = true;
+            this.state = State.MOUNT_EASEL;
+            this.stateTicks = 0;
+            return;
+        }
         this.statusText = prefix() + "Saving '" + this.activeSaveTitle + "'...";
         player.connection.sendCommand("artmap save " + this.activeSaveTitle);
         this.state = State.WAIT_SAVE_CONFIRM;
@@ -967,12 +1470,18 @@ public final class BatchAutomationManager implements AutoPainter.CompletionListe
     }
 
     private void advanceToNextImage(LocalPlayer player) {
-        this.currentIndex++;
         if (this.isBatchMode) {
             AutoPaletteConfig cfg = AutoPaletteConfig.get();
-            cfg.batchStartIndex = this.currentIndex < this.queue.size() ? this.currentIndex : 0;
-            cfg.save();
+            if (this.isCustomSelectionBatch) {
+                String finishedName = this.currentFileName();
+                cfg.batchSelectedFiles.removeIf(s -> s != null && s.equalsIgnoreCase(finishedName));
+                cfg.save();
+            } else {
+                cfg.batchStartIndex = (this.currentIndex + 1) < this.queue.size() ? (this.currentIndex + 1) : 0;
+                cfg.save();
+            }
         }
+        this.currentIndex++;
         if (this.currentIndex < this.queue.size()) {
             player.sendSystemMessage(Component.literal(
                     "§a[AutoPalette] Saved '" + this.activeSaveTitle + "' — advancing to #" + (this.currentIndex + 1) + "/" + this.queue.size() + "."
@@ -989,26 +1498,142 @@ public final class BatchAutomationManager implements AutoPainter.CompletionListe
     // =========================================================================
 
     @Override
-    public void onPaintingFinished(boolean completedAllPixels, String savedTitle) {
+    public void onPaintingFinished(boolean completedAllPixels, int remainingPixels, Map<String, Integer> remainingMaterialCounts, String savedTitle) {
         if (!this.active) {
             return;
         }
-        if (!completedAllPixels) {
-            this.stopWithError("Painting ended with unmatched pixels — did not save or advance.");
+        LocalPlayer player = this.client.player;
+        this.currentPaintingTotalPasses += Math.max(1, AutoPainter.INSTANCE.getCurrentPass());
+        if (savedTitle != null && !savedTitle.isBlank()) {
+            this.activeSaveTitle = savedTitle;
+        }
+        if (!completedAllPixels && this.unmatchedRetryCount < MAX_UNMATCHED_RETRIES) {
+            this.unmatchedRetryCount++;
+            this.pendingSurgicalRetry = true;
+            String fileName = this.currentFileName();
+            if (player != null) {
+                player.sendSystemMessage(Component.literal(
+                        "§e[AutoPalette] " + remainingPixels + " unmatched pixel(s) on '" + fileName
+                                + "' — running extra repair pass (" + this.unmatchedRetryCount + "/" + MAX_UNMATCHED_RETRIES + ")..."
+                ));
+            }
+            Map<String, String> fields = new LinkedHashMap<>();
+            fields.put("Painting", (this.isBatchMode ? "#" + (this.currentIndex + 1) + "/" + this.queue.size() + " · " : "") + fileName);
+            fields.put("Remaining", remainingPixels + " px");
+            String topMats = formatTopMaterialIds(remainingMaterialCounts, 4);
+            if (!topMats.isEmpty()) {
+                fields.put("Top Materials", topMats);
+            }
+            DiscordWebhookNotifier.sendAutomationLog(
+                    "Extra Repair Pass (" + this.unmatchedRetryCount + "/" + MAX_UNMATCHED_RETRIES + ")",
+                    "Retrying unmatched pixels before saving.",
+                    0xFFCC33,
+                    fields,
+                    false
+            );
+            this.statusText = prefix() + "Repairing " + this.unmatchedRetryCount + "/" + MAX_UNMATCHED_RETRIES + " (" + remainingPixels + " px)";
+            this.waitTicks = 20;
+            this.afterWaitState = State.MOUNT_EASEL;
+            this.state = State.WAIT_BETWEEN_STEPS;
+            this.stateTicks = 0;
             return;
         }
-        AutoPaletteConfig cfg = AutoPaletteConfig.get();
-        if (this.isBatchMode || cfg.autoSave || cfg.outputContainer != null) {
-            if (savedTitle != null && !savedTitle.isBlank()) {
-                this.activeSaveTitle = savedTitle;
+
+        if (!completedAllPixels) {
+            String fileName = this.currentFileName();
+            String errEntry = formatUnmatchedErrorEntry(
+                    this.currentIndex + 1, fileName, this.activeSaveTitle, remainingPixels, remainingMaterialCounts
+            );
+            this.batchErrors.add(errEntry);
+            this.currentPaintingUnmatchedRemaining = remainingPixels;
+            this.pendingSurgicalRetry = false;
+            if (player != null) {
+                player.sendSystemMessage(Component.literal(
+                        "§e[AutoPalette] '" + fileName + "' still has " + remainingPixels
+                                + " unmatched pixel(s) after " + MAX_UNMATCHED_RETRIES
+                                + " extra tries — saving & logging error, continuing."
+                ));
             }
-            this.saveAttempt = 0;
-            this.state = State.SEND_SAVE;
-            this.stateTicks = 0;
         } else {
+            this.currentPaintingUnmatchedRemaining = 0;
+            this.pendingSurgicalRetry = false;
+        }
+
+        AutoPaletteConfig cfg = AutoPaletteConfig.get();
+        long elapsedMs = this.currentPaintingStartMillis > 0L
+                ? Math.max(0L, System.currentTimeMillis() - this.currentPaintingStartMillis)
+                : AutoPainter.INSTANCE.getActiveElapsedMillis();
+        if (elapsedMs >= 2000L) {
+            this.completedPaintingDurationsMs.add(elapsedMs);
+            if (completedAllPixels) {
+                EtaPredictor.recordCompletedPainting(ArtMapCache.CANVAS_SIZES[cfg.canvasSizeIndex], elapsedMs);
+            }
+        }
+        int remainingAfterCurrent = this.isBatchMode ? Math.max(0, this.queue.size() - (this.currentIndex + 1)) : 0;
+        long batchEtaMs = remainingAfterCurrent > 0
+                ? EtaPredictor.estimateBatchRemainingMillis(
+                        0L,
+                        remainingAfterCurrent,
+                        this.completedPaintingDurationsMs,
+                        elapsedMs,
+                        PER_TILE_OVERHEAD_MS
+                )
+                : -1L;
+        DitherEngine.DitheringMode mode = DitherEngine.DitheringMode.byId(cfg.ditheringModeId);
+        int res = ArtMapCache.CANVAS_SIZES[cfg.canvasSizeIndex];
+        int pixels = this.currentPaintingInitialPixels > 0 ? this.currentPaintingInitialPixels : (res * res);
+        DiscordWebhookNotifier.sendFinished(
+                this.currentFileName(),
+                res,
+                mode.displayName,
+                pixels,
+                Math.max(1, this.currentPaintingTotalPasses),
+                elapsedMs,
+                this.getPlayerName(),
+                this.getServerName(),
+                this.activeSaveTitle,
+                AutoPainter.INSTANCE.getActiveEngineSummary(),
+                this.isBatchMode ? "#" + (this.currentIndex + 1) + "/" + this.queue.size() : "",
+                this.currentPaintingUnmatchedRemaining,
+                batchEtaMs
+        );
+
+        if (this.isBatchMode && this.queue.size() >= 2 && cfg.discordProgressIntervalPercent > 0) {
+            int doneInRun = (this.currentIndex - this.batchInitialStartIndex) + 1;
+            int totalInRun = Math.max(1, this.queue.size() - this.batchInitialStartIndex);
+            int batchPct = (doneInRun * 100) / totalInRun;
+            int batchMilestone = this.batchMilestoneTracker.checkProgressMilestone(
+                    batchPct, cfg.discordProgressIntervalPercent, System.currentTimeMillis(), 0L
+            );
+            if (batchMilestone > 0 && doneInRun < totalInRun) {
+                DiscordWebhookNotifier.sendBatchMilestone(
+                        batchMilestone,
+                        doneInRun,
+                        totalInRun,
+                        this.getActiveElapsedMillis(),
+                        batchEtaMs,
+                        this.batchErrors.size(),
+                        this.getPlayerName(),
+                        this.getServerName()
+                );
+            }
+        }
+
+        if (this.isBatchMode || cfg.autoSave || cfg.outputContainer != null) {
+            this.saveAttempt = 0;
+            this.beginSaveFlow(player);
+        } else {
+            if (!this.batchErrors.isEmpty() && player != null) {
+                player.sendSystemMessage(Component.literal("§e[AutoPalette] Completed with warning:"));
+                for (String err : this.batchErrors) {
+                    player.sendSystemMessage(Component.literal("§c  • " + err));
+                }
+            }
             this.active = false;
             this.state = State.IDLE;
-            this.statusText = "Finished";
+            this.statusText = this.batchErrors.isEmpty() ? "Finished" : "Finished (warn)";
+            SessionAlertHelper.playSuccessSound();
+            SessionAlertHelper.updateSnapshotFromActiveJobs();
         }
     }
 
@@ -1052,6 +1677,17 @@ public final class BatchAutomationManager implements AutoPainter.CompletionListe
         player.sendSystemMessage(Component.literal(
                 "§d[AutoPalette] Restocking remaining " + remainingMaterialCounts.size() + " material(s)..."
         ));
+        Map<String, String> fields = new LinkedHashMap<>();
+        fields.put("Painting", (this.isBatchMode ? "#" + (this.currentIndex + 1) + "/" + this.queue.size() + " · " : "") + this.currentFileName());
+        String sample = formatTopMaterialIds(remainingMaterialCounts, 6);
+        fields.put("Materials (" + remainingMaterialCounts.size() + ")", sample.isEmpty() ? "?" : sample);
+        DiscordWebhookNotifier.sendAutomationLog(
+                "Mid-Painting Restock",
+                "Fetching remaining materials from bound Supply containers.",
+                0x3498DB,
+                fields,
+                false
+        );
         this.transitionToContainerTrip(player);
     }
 
@@ -1060,7 +1696,17 @@ public final class BatchAutomationManager implements AutoPainter.CompletionListe
         if (!this.active) {
             return;
         }
-        this.cleanupAndStop(reason == null ? "Stopped" : reason);
+        String stopReason = reason == null ? "Stopped" : reason;
+        String fileName = this.currentFileName();
+        String batchLabel = this.getBatchProgressLabel();
+        long elapsedMs = this.getActiveElapsedMillis();
+        int donePx = AutoPainter.INSTANCE.getCompletedPixels();
+        int totalPx = AutoPainter.INSTANCE.getTotalPixels();
+        String playerName = this.getPlayerName();
+        String serverName = this.getServerName();
+        this.cleanupAndStop(stopReason);
+        DiscordWebhookNotifier.sendStopped(fileName, stopReason, donePx, totalPx, elapsedMs, batchLabel, playerName, serverName);
+        SessionAlertHelper.playAlertSound();
     }
 
     // =========================================================================
@@ -1073,6 +1719,8 @@ public final class BatchAutomationManager implements AutoPainter.CompletionListe
         }
         String text = null;
         int accent = 0xFFEE88FF;
+        int barPct = -1;
+        boolean barPaused = false;
         if (ContainerPicker.INSTANCE.getMode() == ContainerPicker.PickMode.SUPPLY) {
             text = "§d[Pick Supply] §fRight-click chests to toggle · §eH§f to finish";
             accent = 0xFF55FF88;
@@ -1080,8 +1728,35 @@ public final class BatchAutomationManager implements AutoPainter.CompletionListe
             text = "§d[Pick Output] §fRight-click chest for finished art · §eH§f to cancel";
             accent = 0xFFFFDD55;
         } else if (this.active) {
-            text = "§dAutoPalette §f" + this.statusText;
+            String etaSuffix = "";
+            if (this.state == State.PAINTING && AutoPainter.INSTANCE.isActive()) {
+                long pEta = this.getCurrentPaintingEtaMillis();
+                if (pEta >= 0L) {
+                    etaSuffix += " §8| §bETA ~" + EtaPredictor.formatEtaShort(pEta);
+                }
+                if (this.isBatchMode && this.queue.size() > 1) {
+                    long bEta = this.getBatchRemainingEtaMillis();
+                    if (bEta > 0L) {
+                        etaSuffix += " §7· Batch ~" + EtaPredictor.formatEtaShort(bEta);
+                    }
+                }
+            } else if (this.isBatchMode) {
+                long bEta = this.getBatchRemainingEtaMillis();
+                if (bEta > 0L) {
+                    etaSuffix += " §8| §bBatch ~" + EtaPredictor.formatEtaShort(bEta);
+                }
+            }
+            text = "§dAutoPalette §f" + this.statusText + etaSuffix + " §8[J/K]";
             accent = this.paused ? 0xFFFFCC33 : 0xFFEE88FF;
+            barPct = this.getOverallProgressPercent();
+            barPaused = this.paused;
+        } else if (AutoPainter.INSTANCE.isActive()) {
+            long pEta = AutoPainter.INSTANCE.getEstimatedRemainingMillis();
+            String etaSuffix = pEta >= 0L ? " §8| §bETA ~" + EtaPredictor.formatEtaShort(pEta) : "";
+            text = "§dAutoPalette §f" + AutoPainter.INSTANCE.getStatusText() + etaSuffix + " §8[J/K]";
+            accent = AutoPainter.INSTANCE.isPaused() ? 0xFFFFCC33 : 0xFFEE88FF;
+            barPct = AutoPainter.INSTANCE.getProgressPercent();
+            barPaused = AutoPainter.INSTANCE.isPaused();
         }
         if (text == null) {
             return;
@@ -1090,9 +1765,19 @@ public final class BatchAutomationManager implements AutoPainter.CompletionListe
         int w = this.client.font.width(text) + 14;
         int x = (sw - w) / 2;
         int y = 6;
-        context.fill(x, y, x + w, y + 16, 0xAA101012);
-        context.outline(x, y, w, 16, (accent & 0x00FFFFFF) | 0x88000000);
+        int h = barPct >= 0 ? 17 : 16;
+        context.fill(x, y, x + w, y + h, 0xAA101012);
+        context.outline(x, y, w, h, (accent & 0x00FFFFFF) | 0x88000000);
         context.centeredText(this.client.font, text, sw / 2, y + 4, 0xFFFFFFFF);
+        if (barPct >= 0) {
+            int clamped = Math.max(0, Math.min(100, barPct));
+            int innerW = Math.max(1, w - 2);
+            int fillW = (innerW * clamped) / 100;
+            context.fill(x + 1, y + h - 3, x + w - 1, y + h - 1, 0x44000000);
+            if (fillW > 0) {
+                context.fill(x + 1, y + h - 3, x + 1 + fillW, y + h - 1, barPaused ? 0xFFFFCC33 : 0xFF44EE66);
+            }
+        }
     }
 
     // =========================================================================

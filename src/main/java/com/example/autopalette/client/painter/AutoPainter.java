@@ -3,10 +3,14 @@
 package com.example.autopalette.client.painter;
 
 import com.example.autopalette.client.automation.ArtTitleFormatter;
+import com.example.autopalette.client.automation.BatchAutomationManager;
+import com.example.autopalette.client.automation.EtaPredictor;
 import com.example.autopalette.client.config.AutoPaletteConfig;
 import com.example.autopalette.client.palette.ArtMapPalette;
 import com.example.autopalette.client.util.DiscordWebhookNotifier;
 import com.example.autopalette.client.util.MaterialHighlighter;
+import com.example.autopalette.client.util.ProgressMilestoneTracker;
+import com.example.autopalette.client.util.SessionAlertHelper;
 import java.io.InputStream;
 import java.io.ObjectInputStream;
 import java.util.ArrayDeque;
@@ -48,15 +52,17 @@ public class AutoPainter {
     public static final AutoPainter INSTANCE = new AutoPainter();
 
     public interface CompletionListener {
-        void onPaintingFinished(boolean completedAllPixels, String savedTitle);
+        void onPaintingFinished(boolean completedAllPixels, int remainingPixels, Map<String, Integer> remainingMaterialCounts, String savedTitle);
 
         void onNeedsRestock(Map<String, Integer> remainingMaterialCounts);
 
         void onPaintingStopped(String reason);
     }
 
-    private static final int MAX_PASSES = 6;
+    private static final int MAX_PASSES = 10;
     private static final int SURGICAL_REPAIR_THRESHOLD = 64;
+    private static final int SURGICAL_REPAIR_PASS_START = 5;
+    private static final int MAX_SURGICAL_RETRY_PASSES = 3;
     private static final long BUCKET_PRE_CLICK_MS = 380L;
     private static final long BUCKET_VERIFY_WAIT_MS = 500L;
     private static final long VERIFY_PASS_WAIT_NANOS = 750_000_000L; // 15 ticks
@@ -87,6 +93,7 @@ public class AutoPainter {
     private String saveName = "";
     private boolean allowPartialInventory = false;
     private boolean externalSaveHandled = false;
+    private boolean forceSurgicalMode = false;
     private CompletionListener completionListener = null;
 
     // Job metadata for progress & Discord webhooks
@@ -94,6 +101,9 @@ public class AutoPainter {
     private String jobDitheringName = "Unknown";
     private int jobResolution = 32;
     private long jobStartMillis = 0L;
+    private long pausedAccumulatedMillis = 0L;
+    private long pauseStartedMillis = 0L;
+    private long passStartActiveMillis = 0L;
     private int totalClicksThisPass = 0;
     private int completedClicksThisPass = 0;
     private int totalPixelsThisPass = 0;
@@ -103,6 +113,13 @@ public class AutoPainter {
     private int lastPassRemaining = Integer.MAX_VALUE;
     private int stagnantPasses = 0;
     private int flowClicksSavedThisPass = 0;
+
+    // Progress milestones & stall watchdog
+    private final ProgressMilestoneTracker milestoneTracker = new ProgressMilestoneTracker();
+    private int lastConfirmedPixelsCount = 0;
+    private long lastCanvasProgressMs = 0L;
+    private int clicksSentSinceProgress = 0;
+    private boolean stallAlertSent = false;
 
     private final Deque<TurboStrokePlanner.StrokeOp> stepQueue = new ArrayDeque<>();
     private long waitUntilNanos = 0L;
@@ -174,6 +191,25 @@ public class AutoPainter {
         return this.totalPixelsThisPass;
     }
 
+    public String getJobImageName() {
+        return this.jobImageName;
+    }
+
+    public String getPlayerName() {
+        return this.client.player != null ? this.client.player.getName().getString() : "";
+    }
+
+    public String getServerName() {
+        ServerData serverData = this.client.getCurrentServer();
+        if (serverData != null) {
+            return serverData.name + " (" + serverData.ip + ")";
+        }
+        if (this.client.getSingleplayerServer() != null) {
+            return "Singleplayer: " + this.client.getSingleplayerServer().getWorldData().getLevelName();
+        }
+        return "Singleplayer";
+    }
+
     public double getPixelsPerSecond() {
         if (!this.active || this.paused) {
             return 0.0;
@@ -192,6 +228,35 @@ public class AutoPainter {
         return this.paceController.getEngineSummary();
     }
 
+    public long getActiveElapsedMillis() {
+        if (this.jobStartMillis <= 0L) {
+            return 0L;
+        }
+        long now = System.currentTimeMillis();
+        long activePause = (this.paused && this.pauseStartedMillis > 0L) ? Math.max(0L, now - this.pauseStartedMillis) : 0L;
+        return Math.max(0L, now - this.jobStartMillis - this.pausedAccumulatedMillis - activePause);
+    }
+
+    public long getEstimatedRemainingMillis() {
+        if (!this.active) {
+            return -1L;
+        }
+        long intervalNanos = this.paceController.getEffectivePointIntervalMs() * 1_000_000L;
+        boolean includeVerifyTail = this.autoVerify && this.currentPass == 1 && !this.forceSurgicalMode;
+        long passElapsedMs = Math.max(0L, this.getActiveElapsedMillis() - this.passStartActiveMillis);
+        return EtaPredictor.estimateRemainingMillis(
+                this.completedClicksThisPass,
+                this.totalClicksThisPass,
+                passElapsedMs,
+                intervalNanos,
+                includeVerifyTail
+        );
+    }
+
+    public int getTotalPixelsOverallInitial() {
+        return this.totalPixelsOverallInitial;
+    }
+
     public void togglePause() {
         if (!this.active) {
             return;
@@ -199,8 +264,13 @@ public class AutoPainter {
         this.paused = !this.paused;
         this.statusMessage = this.paused ? "Paused" : "Painting...";
         if (this.paused) {
+            this.pauseStartedMillis = System.currentTimeMillis();
             this.stopTurboClock();
         } else {
+            if (this.pauseStartedMillis > 0L) {
+                this.pausedAccumulatedMillis += Math.max(0L, System.currentTimeMillis() - this.pauseStartedMillis);
+                this.pauseStartedMillis = 0L;
+            }
             this.startTurboClockIfNeeded();
         }
         if (this.client.player != null) {
@@ -255,8 +325,34 @@ public class AutoPainter {
             boolean externalSaveHandled,
             CompletionListener listener
     ) {
+        startPaintingAutomated(colors, speedModeId, delay, turboClicksPerTick, turboFlowLines, turboBucketFill,
+                smooth, rotSpeed, order, verify, autoSave, saveName, imageName, ditheringName,
+                allowPartialInventory, externalSaveHandled, false, listener);
+    }
+
+    public void startPaintingAutomated(
+            ArtMapPalette.MappedColor[][] colors,
+            String speedModeId,
+            int delay,
+            int turboClicksPerTick,
+            boolean turboFlowLines,
+            boolean turboBucketFill,
+            boolean smooth,
+            float rotSpeed,
+            String order,
+            boolean verify,
+            boolean autoSave,
+            String saveName,
+            String imageName,
+            String ditheringName,
+            boolean allowPartialInventory,
+            boolean externalSaveHandled,
+            boolean forceSurgical,
+            CompletionListener listener
+    ) {
         this.allowPartialInventory = allowPartialInventory;
         this.externalSaveHandled = externalSaveHandled;
+        this.forceSurgicalMode = forceSurgical;
         this.completionListener = listener;
         startPaintingInternal(colors, speedModeId, delay, turboClicksPerTick, turboFlowLines, turboBucketFill,
                 smooth, rotSpeed, order, verify, autoSave, saveName, imageName, ditheringName);
@@ -280,6 +376,7 @@ public class AutoPainter {
     ) {
         this.allowPartialInventory = false;
         this.externalSaveHandled = false;
+        this.forceSurgicalMode = false;
         this.completionListener = null;
         startPaintingInternal(colors, speedModeId, delay, turboClicksPerTick, turboFlowLines, turboBucketFill,
                 smooth, rotSpeed, order, verify, autoSave, saveName, imageName, ditheringName);
@@ -353,6 +450,9 @@ public class AutoPainter {
         this.jobDitheringName = (ditheringName == null || ditheringName.isBlank()) ? "Unknown" : ditheringName;
         this.jobResolution = res;
         this.jobStartMillis = System.currentTimeMillis();
+        this.pausedAccumulatedMillis = 0L;
+        this.pauseStartedMillis = 0L;
+        this.passStartActiveMillis = 0L;
         this.targetColors = colors;
 
         this.paceController = new AdaptivePaceController(mode, this.delayTicks, this.turboClicksPerTick);
@@ -383,15 +483,15 @@ public class AutoPainter {
             String title = this.resolveSaveTitle();
             this.clearAutomationHooks();
             if (cb != null) {
-                cb.onPaintingFinished(true, title);
+                cb.onPaintingFinished(true, 0, Map.of(), title);
             }
             return;
         }
         this.lastPassRemaining = initialRemaining;
         this.totalPixelsOverallInitial = initialRemaining;
 
-        // Check optional Phase 0 Paint Bucket pre-fill in Turbo mode
-        if (this.paceController.isTurboActive() && this.turboBucketFill && liveColors != null) {
+        // Check optional Phase 0 Paint Bucket pre-fill in Turbo mode (skip during surgical repair retries)
+        if (!this.forceSurgicalMode && this.paceController.isTurboActive() && this.turboBucketFill && liveColors != null) {
             boolean hasBucket = this.findItemInInventory("minecraft:bucket") != -1;
             if (hasBucket) {
                 TurboStrokePlanner.BucketFillPlan plan = TurboStrokePlanner.planBucketPreFill(
@@ -410,7 +510,7 @@ public class AutoPainter {
         }
 
         if (this.bucketPhase == BucketPhase.NONE) {
-            this.planAndLoadPass(liveColors, false);
+            this.planAndLoadPass(liveColors, this.forceSurgicalMode);
             if (this.allowPartialInventory && this.totalClicksThisPass == 0) {
                 this.triggerNeedsRestock(liveColors);
                 return;
@@ -425,9 +525,21 @@ public class AutoPainter {
             ));
         }
 
+        long startedNowMs = System.currentTimeMillis();
+        this.milestoneTracker.resetForNewPainting(startedNowMs);
+        if (!this.externalSaveHandled) {
+            this.milestoneTracker.resetSession(startedNowMs);
+            SessionAlertHelper.markRunStarted();
+        }
+        this.lastConfirmedPixelsCount = 0;
+        this.lastCanvasProgressMs = startedNowMs;
+        this.clicksSentSinceProgress = 0;
+        this.stallAlertSent = false;
+
         this.active = true;
-        this.statusMessage = "Painting...";
+        this.statusMessage = this.forceSurgicalMode ? "Repairing..." : "Painting...";
         this.startTurboClockIfNeeded();
+        SessionAlertHelper.updateSnapshotFromActiveJobs();
 
         String speedTag = this.paceController.isTurboActive()
                 ? " §d[TURBO " + (mode == AdaptivePaceController.SpeedMode.TURBO_AUTO ? "AUTO" : this.turboClicksPerTick + "x/t") + "]§a"
@@ -436,16 +548,18 @@ public class AutoPainter {
                 ? " (flow saved " + this.flowClicksSavedThisPass + " clicks)"
                 : "";
         this.client.player.sendSystemMessage(Component.literal(
-                "§aStarting ArtMap Auto-Draw" + speedTag + " (" + this.totalPixelsThisPass + " px, " + this.totalClicksThisPass + " clicks" + savedTag + ")..."
+                (this.forceSurgicalMode ? "§eStarting surgical repair pass" : "§aStarting ArtMap Auto-Draw")
+                        + speedTag + " (" + this.totalPixelsThisPass + " px, " + this.totalClicksThisPass + " clicks" + savedTag + ")..."
         ));
     }
 
     private void planAndLoadPass(byte[] liveColors, boolean surgicalRepairMode) {
+        this.passStartActiveMillis = this.getActiveElapsedMillis();
         boolean allowFlow = this.paceController.isTurboActive()
                 && this.turboFlowLines
                 && this.paceController.isFlowSupported()
                 && !surgicalRepairMode;
-        boolean reserveCalibration = this.currentPass == 1 && this.paceController.isTurboActive();
+        boolean reserveCalibration = this.currentPass == 1 && !this.forceSurgicalMode && this.paceController.isTurboActive();
         Predicate<String> filter = this.allowPartialInventory ? (id -> this.findItemInInventory(id) != -1) : null;
 
         TurboStrokePlanner.PassPlan plan = TurboStrokePlanner.planPass(
@@ -476,6 +590,7 @@ public class AutoPainter {
     private void clearAutomationHooks() {
         this.allowPartialInventory = false;
         this.externalSaveHandled = false;
+        this.forceSurgicalMode = false;
         this.completionListener = null;
     }
 
@@ -512,6 +627,10 @@ public class AutoPainter {
         stopPaintingWithReason(null);
     }
 
+    public void stopPaintingSilently() {
+        stopPaintingWithReason(null);
+    }
+
     public void stopPaintingByUser() {
         boolean wasActive = this.active;
         stopPaintingWithReason("Stopped by user");
@@ -522,6 +641,12 @@ public class AutoPainter {
 
     private void stopPaintingWithReason(String webhookReason) {
         boolean wasActive = this.active;
+        long elapsed = this.getActiveElapsedMillis();
+        int donePx = this.completedPixelsThisPass;
+        int totalPx = this.totalPixelsThisPass;
+        String imgName = this.jobImageName;
+        String playerName = this.getPlayerName();
+        String serverName = this.getServerName();
         this.active = false;
         this.paused = false;
         this.stopTurboClock();
@@ -533,11 +658,14 @@ public class AutoPainter {
         CompletionListener cb = this.completionListener;
         this.clearAutomationHooks();
         if (wasActive && webhookReason != null) {
-            DiscordWebhookNotifier.sendStopped(this.jobImageName, webhookReason, this.completedPixelsThisPass, this.totalPixelsThisPass);
             if (cb != null) {
                 cb.onPaintingStopped(webhookReason);
+            } else {
+                DiscordWebhookNotifier.sendStopped(imgName, webhookReason, donePx, totalPx, elapsed, "", playerName, serverName);
+                SessionAlertHelper.playAlertSound();
             }
         }
+        SessionAlertHelper.updateSnapshotFromActiveJobs();
     }
 
     private void restoreOffhandSafety() {
@@ -600,6 +728,27 @@ public class AutoPainter {
 
     public void clientTick() {
         this.pump();
+        if (this.active && !this.paused && !this.externalSaveHandled) {
+            AutoPaletteConfig cfg = AutoPaletteConfig.get();
+            if (cfg.discordTimeIntervalMinutes > 0
+                    && this.milestoneTracker.checkTimedInterval(cfg.discordTimeIntervalMinutes, System.currentTimeMillis())) {
+                DiscordWebhookNotifier.sendTimedStatusUpdate(
+                        this.jobImageName,
+                        this.getStatusText(),
+                        this.getProgressPercent(),
+                        this.getCompletedPixels(),
+                        this.getTotalPixels(),
+                        this.currentPass,
+                        this.getPixelsPerSecond(),
+                        this.getActiveElapsedMillis(),
+                        this.getEstimatedRemainingMillis(),
+                        "",
+                        -1L,
+                        this.getPlayerName(),
+                        this.getServerName()
+                );
+            }
+        }
     }
 
     private void pump() {
@@ -610,12 +759,22 @@ public class AutoPainter {
             return;
         }
         if (this.client.player == null || this.client.level == null || this.client.gameMode == null) {
-            this.stopPaintingWithReason("Disconnected from world");
+            SessionAlertHelper.onPlayDisconnect("Disconnected from world");
+            return;
+        }
+        if (!this.client.player.isAlive()) {
+            this.client.player.sendSystemMessage(Component.literal("§cStopping: Player died."));
+            this.stopPaintingWithReason("Player died");
             return;
         }
         if (this.activeCanvas == null || !this.activeCanvas.isAlive()) {
             this.client.player.sendSystemMessage(Component.literal("§cStopping: ArtMap canvas is no longer available."));
             this.stopPaintingWithReason("Canvas disappeared or moved out of range");
+            return;
+        }
+        if (this.activeCanvas.distanceToSqr(this.client.player) > 36.0) {
+            this.client.player.sendSystemMessage(Component.literal("§cStopping: Moved too far from ArtMap canvas."));
+            this.stopPaintingWithReason("Moved too far from canvas");
             return;
         }
 
@@ -627,6 +786,35 @@ public class AutoPainter {
             AdaptivePaceController.PollResult poll = this.paceController.pollConfirmations(liveColors, now);
             if (poll.message != null) {
                 this.client.player.sendSystemMessage(Component.literal(poll.message));
+            }
+            int confirmedNow = this.paceController.getConfirmedPixelsTotal();
+            if (confirmedNow > this.lastConfirmedPixelsCount) {
+                this.lastConfirmedPixelsCount = confirmedNow;
+                this.lastCanvasProgressMs = System.currentTimeMillis();
+                this.clicksSentSinceProgress = 0;
+                this.stallAlertSent = false;
+            } else if (!this.stallAlertSent && this.clicksSentSinceProgress >= 15) {
+                long stalledMs = System.currentTimeMillis() - this.lastCanvasProgressMs;
+                if (stalledMs >= 30_000L) {
+                    this.stallAlertSent = true;
+                    long stalledSec = stalledMs / 1000L;
+                    this.client.player.sendSystemMessage(Component.literal(
+                            "§e[AutoPalette] Warning: no confirmed canvas updates for " + stalledSec + "s (check easel / lag / protection)."
+                    ));
+                    SessionAlertHelper.playAlertSound();
+                    String batchLabel = BatchAutomationManager.INSTANCE.isActive()
+                            ? BatchAutomationManager.INSTANCE.getBatchProgressLabel()
+                            : "";
+                    DiscordWebhookNotifier.sendStallWarning(
+                            this.jobImageName,
+                            this.getProgressPercent(),
+                            this.currentPass,
+                            stalledSec,
+                            batchLabel,
+                            this.getPlayerName(),
+                            this.getServerName()
+                    );
+                }
             }
             if (poll.disableFlowFallback) {
                 this.planAndLoadPass(liveColors, false);
@@ -793,9 +981,40 @@ public class AutoPainter {
 
                 this.paceController.recordClickSent(step, liveColors, this.jobResolution, now, flowWindowSafe);
                 this.completedClicksThisPass++;
+                this.clicksSentSinceProgress++;
                 this.completedPixelsThisPass = Math.min(this.totalPixelsThisPass, this.completedPixelsThisPass + step.pixelCount());
                 this.stepQueue.poll();
                 clicksThisPump++;
+
+                if (!this.forceSurgicalMode && this.currentPass == 1) {
+                    AutoPaletteConfig cfg = AutoPaletteConfig.get();
+                    if (cfg.discordProgressIntervalPercent > 0) {
+                        int pctNow = this.getProgressPercent();
+                        int milestone = this.milestoneTracker.checkProgressMilestone(
+                                pctNow, cfg.discordProgressIntervalPercent, System.currentTimeMillis(), 4_000L
+                        );
+                        if (milestone > 0) {
+                            boolean inBatch = BatchAutomationManager.INSTANCE.isActive() && BatchAutomationManager.INSTANCE.isBatchMode();
+                            String batchLabel = inBatch ? BatchAutomationManager.INSTANCE.getBatchProgressLabel() : "";
+                            long batchEtaMs = inBatch ? BatchAutomationManager.INSTANCE.getBatchRemainingEtaMillis() : -1L;
+                            DiscordWebhookNotifier.sendProgressMilestone(
+                                    this.jobImageName,
+                                    milestone,
+                                    pctNow,
+                                    this.getCompletedPixels(),
+                                    this.getTotalPixels(),
+                                    this.currentPass,
+                                    this.getPixelsPerSecond(),
+                                    this.getActiveElapsedMillis(),
+                                    this.getEstimatedRemainingMillis(),
+                                    batchLabel,
+                                    batchEtaMs,
+                                    this.getPlayerName(),
+                                    this.getServerName()
+                            );
+                        }
+                    }
+                }
 
                 if (!turbo) {
                     this.waitUntilNanos = now + this.paceController.intervalForKindNanos(step.kind);
@@ -925,12 +1144,15 @@ public class AutoPainter {
         int remaining = TurboStrokePlanner.countRemainingPixels(
                 this.targetColors, liveColors, this.jobResolution, ArtMapPalette.getInstance()
         );
-        if (remaining == 0 || this.currentPass >= MAX_PASSES) {
+        int passLimit = this.forceSurgicalMode ? MAX_SURGICAL_RETRY_PASSES : MAX_PASSES;
+        if (remaining == 0 || this.currentPass >= passLimit) {
             this.finishJob();
             return;
         }
         if (this.allowPartialInventory) {
-            boolean surgicalCheck = remaining <= SURGICAL_REPAIR_THRESHOLD;
+            boolean surgicalCheck = this.forceSurgicalMode
+                    || remaining <= SURGICAL_REPAIR_THRESHOLD
+                    || (this.currentPass + 1) >= SURGICAL_REPAIR_PASS_START;
             TurboStrokePlanner.PassPlan probe = TurboStrokePlanner.planPass(
                     this.targetColors,
                     liveColors,
@@ -965,7 +1187,9 @@ public class AutoPainter {
         }
         this.lastPassRemaining = remaining;
         this.currentPass++;
-        boolean surgical = remaining <= SURGICAL_REPAIR_THRESHOLD;
+        boolean surgical = this.forceSurgicalMode
+                || remaining <= SURGICAL_REPAIR_THRESHOLD
+                || this.currentPass >= SURGICAL_REPAIR_PASS_START;
         this.paceController.resetForNewPass(true);
         this.planAndLoadPass(liveColors, surgical);
         this.client.player.sendSystemMessage(Component.literal(
@@ -999,7 +1223,15 @@ public class AutoPainter {
         }
         this.missingItemName = this.getDisplayNameFor(itemId);
         this.client.player.sendSystemMessage(Component.literal("§cStopping: Missing " + this.missingItemName + "!"));
-        DiscordWebhookNotifier.sendMissingItem(this.jobImageName, this.missingItemName, this.completedPixelsThisPass, this.totalPixelsThisPass);
+        SessionAlertHelper.playAlertSound();
+        DiscordWebhookNotifier.sendMissingItem(
+                this.jobImageName,
+                this.missingItemName,
+                this.completedPixelsThisPass,
+                this.totalPixelsThisPass,
+                this.getPlayerName(),
+                this.getServerName()
+        );
         this.stopPaintingWithReason(null);
         this.statusMessage = "Missing: " + this.missingItemName;
     }
@@ -1010,6 +1242,16 @@ public class AutoPainter {
                 this.targetColors, liveColors, this.jobResolution, ArtMapPalette.getInstance()
         );
         boolean allDone = remaining == 0;
+        Map<String, Integer> remainingMaterials = allDone
+                ? Map.of()
+                : TurboStrokePlanner.computeRemainingMaterialCounts(
+                        this.targetColors, liveColors, this.jobResolution, ArtMapPalette.getInstance()
+                );
+        long activeElapsed = this.getActiveElapsedMillis();
+        EtaPredictor.recordMeasuredClickMs(this.paceController.getEffectivePointIntervalMs());
+        if (!this.forceSurgicalMode && allDone && activeElapsed >= 2000L) {
+            EtaPredictor.recordCompletedPainting(this.jobResolution, activeElapsed);
+        }
         String resolvedTitle = this.resolveSaveTitle();
         CompletionListener cb = this.completionListener;
         this.active = false;
@@ -1022,9 +1264,9 @@ public class AutoPainter {
         this.statusMessage = allDone ? "Finished" : "Finished (" + remaining + " left)";
         boolean skipInternalSave = this.externalSaveHandled;
         this.clearAutomationHooks();
-        this.onPaintingFinished(skipInternalSave, resolvedTitle);
+        this.onPaintingFinished(skipInternalSave, resolvedTitle, remaining, cb != null);
         if (cb != null) {
-            cb.onPaintingFinished(allDone, resolvedTitle);
+            cb.onPaintingFinished(allDone, remaining, remainingMaterials, resolvedTitle);
         }
     }
 
@@ -1304,8 +1546,8 @@ public class AutoPainter {
         return rotations;
     }
 
-    private void onPaintingFinished(boolean skipInternalSave, String resolvedTitle) {
-        long elapsed = this.jobStartMillis > 0 ? Math.max(0L, System.currentTimeMillis() - this.jobStartMillis) : 0L;
+    private void onPaintingFinished(boolean skipInternalSave, String resolvedTitle, int remainingUnmatched, boolean externalManaged) {
+        long elapsed = this.getActiveElapsedMillis();
         String playerName = this.client.player != null ? this.client.player.getName().getString() : "";
         String serverName = "Singleplayer";
         ServerData serverData = this.client.getCurrentServer();
@@ -1319,22 +1561,64 @@ public class AutoPainter {
             String rateStr = elapsed >= 500
                     ? String.format(" · %.1f px/s (%.2f/t)", avgPps, avgPps / 20.0)
                     : "";
-            this.client.player.sendSystemMessage(Component.literal(
-                    "§aDrawing successfully finished! (" + DiscordWebhookNotifier.formatDuration(elapsed) + rateStr + ")"
-            ));
+            if (remainingUnmatched > 0) {
+                this.client.player.sendSystemMessage(Component.literal(
+                        "§ePass ended with " + remainingUnmatched + " unmatched pixel(s) (" + DiscordWebhookNotifier.formatDuration(elapsed) + rateStr + ")."
+                ));
+            } else {
+                this.client.player.sendSystemMessage(Component.literal(
+                        "§aDrawing successfully finished! (" + DiscordWebhookNotifier.formatDuration(elapsed) + rateStr + ")"
+                ));
+            }
             if (!skipInternalSave && this.autoSave && resolvedTitle != null && !resolvedTitle.isBlank()) {
-                this.client.player.connection.sendCommand("artmap save " + resolvedTitle.trim());
+                if (hasEmptyMainInventorySlot(this.client.player)) {
+                    this.client.player.connection.sendCommand("artmap save " + resolvedTitle.trim());
+                } else {
+                    String title = resolvedTitle.trim();
+                    this.client.player.sendSystemMessage(Component.literal(
+                            "§c[AutoPalette] Inventory full (0/36 main slots free) — skipped /artmap save '"
+                                    + title + "' so artmap won't drop! Free 1 slot and save manually."
+                    ));
+                    DiscordWebhookNotifier.sendAutomationLog(
+                            "Save Skipped — Inventory Full",
+                            "Skipped `/artmap save " + title + "` because all 36 main inventory slots are full (armor/offhand excluded).",
+                            0xFF5555,
+                            Map.of("Image", this.jobImageName, "Title", title),
+                            true
+                    );
+                }
             }
         }
-        DiscordWebhookNotifier.sendFinished(
-                this.jobImageName,
-                this.jobResolution,
-                this.jobDitheringName,
-                this.totalPixelsOverallInitial,
-                this.currentPass,
-                elapsed,
-                playerName,
-                serverName
-        );
+        if (!externalManaged) {
+            SessionAlertHelper.playSuccessSound();
+            DiscordWebhookNotifier.sendFinished(
+                    this.jobImageName,
+                    this.jobResolution,
+                    this.jobDitheringName,
+                    this.totalPixelsOverallInitial,
+                    this.currentPass,
+                    elapsed,
+                    playerName,
+                    serverName,
+                    resolvedTitle == null ? "" : resolvedTitle.trim(),
+                    this.getActiveEngineSummary(),
+                    "",
+                    remainingUnmatched,
+                    -1L
+            );
+        }
+        SessionAlertHelper.updateSnapshotFromActiveJobs();
+    }
+
+    private static boolean hasEmptyMainInventorySlot(net.minecraft.client.player.LocalPlayer player) {
+        if (player == null) {
+            return false;
+        }
+        for (int i = 0; i < 36; i++) {
+            if (player.getInventory().getItem(i).isEmpty()) {
+                return true;
+            }
+        }
+        return false;
     }
 }

@@ -3,6 +3,7 @@ package com.example.autopalette.client.state;
 import com.example.autopalette.client.config.AutoPaletteConfig;
 import com.example.autopalette.client.palette.ArtMapPalette;
 import com.example.autopalette.client.palette.DitherEngine;
+import com.example.autopalette.client.palette.PaletteFilterHelper;
 import com.example.autopalette.client.util.ImageFileHelper;
 import com.example.autopalette.client.util.MaterialHighlighter;
 import com.google.gson.Gson;
@@ -317,13 +318,26 @@ public final class ArtMapCache {
         DitherEngine.ColorMetric metric = DitherEngine.ColorMetric.byId(cfg.colorMetricId);
         int limit = COLOR_LIMITS[cfg.maxColorsIndex];
 
+        Set<ArtMapPalette.PaletteEntry> eligibleEntries = PaletteFilterHelper.filterBaseEntries(
+                palette.getBaseEntries(),
+                cfg.materialFilterMode,
+                cfg.disabledMaterialIds,
+                cfg.allowedMaterialIds
+        );
+
         Set<ArtMapPalette.PaletteEntry> allowedBaseEntries = new HashSet<>();
         if (limit == -1) {
-            allowedBaseEntries.addAll(palette.getBaseEntries());
+            allowedBaseEntries.addAll(eligibleEntries);
         } else {
             List<ArtMapPalette.MappedColor> pool = palette.getMappedColors().stream()
-                    .filter(c -> !cfg.dyesOnly || c.shade == ArtMapPalette.ShadeLevel.BASE)
+                    .filter(c -> eligibleEntries.contains(c.baseEntry))
+                    .filter(c -> PaletteFilterHelper.isShadeAllowed(c.shade, cfg.dyesOnly, cfg.allowCoalShading, cfg.allowFeatherShading))
                     .toList();
+            if (pool.isEmpty()) {
+                pool = palette.getMappedColors().stream()
+                        .filter(c -> eligibleEntries.contains(c.baseEntry))
+                        .toList();
+            }
             Map<ArtMapPalette.PaletteEntry, Integer> freq = new HashMap<>();
             for (int y = 0; y < resolution; y++) {
                 for (int x = 0; x < resolution; x++) {
@@ -342,13 +356,14 @@ public final class ArtMapCache {
             for (int i = 0; i < Math.min(limit, sorted.size()); i++) {
                 allowedBaseEntries.add(sorted.get(i).getKey());
             }
-            if (allowedBaseEntries.isEmpty() && !palette.getBaseEntries().isEmpty()) {
-                allowedBaseEntries.add(palette.getBaseEntries().get(0));
+            if (allowedBaseEntries.isEmpty() && !eligibleEntries.isEmpty()) {
+                allowedBaseEntries.add(eligibleEntries.iterator().next());
             }
         }
 
         this.mappedGrid = DitherEngine.quantize(
                 resized, palette, allowedBaseEntries, cfg.dyesOnly,
+                cfg.allowCoalShading, cfg.allowFeatherShading,
                 mode, cfg.ditheringStrengthPercent, cfg.serpentineDithering, metric
         );
         this.mappedResolution = resolution;

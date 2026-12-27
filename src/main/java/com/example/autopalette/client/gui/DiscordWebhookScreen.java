@@ -2,6 +2,8 @@ package com.example.autopalette.client.gui;
 
 import com.example.autopalette.client.config.AutoPaletteConfig;
 import com.example.autopalette.client.util.DiscordWebhookNotifier;
+import com.example.autopalette.client.util.ProgressMilestoneTracker;
+import java.util.List;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.minecraft.client.gui.components.Button;
@@ -11,7 +13,7 @@ import net.minecraft.network.chat.Component;
 
 public class DiscordWebhookScreen extends ScaledPanelScreen {
     private static final int PANEL_W = 340;
-    private static final int PANEL_H = 230;
+    private static final int PANEL_H = 256;
 
     private final Screen parent;
 
@@ -19,7 +21,13 @@ public class DiscordWebhookScreen extends ScaledPanelScreen {
     private boolean notifyFinish;
     private boolean notifyMissing;
     private boolean notifyStop;
+    private boolean notifyDisconnect;
+    private boolean notifyStartNext;
+    private boolean notifyBatchEvents;
+    private int progressIntervalPct;
+    private int timeIntervalMins;
     private boolean includeStats;
+    private boolean pingProgress;
 
     private EditBox urlBox;
     private EditBox usernameBox;
@@ -28,7 +36,13 @@ public class DiscordWebhookScreen extends ScaledPanelScreen {
     private Button finishBtn;
     private Button missingBtn;
     private Button stopBtn;
+    private Button disconnectBtn;
+    private Button startNextBtn;
+    private Button batchLogsBtn;
+    private Button progressIntervalBtn;
+    private Button timeIntervalBtn;
     private Button statsBtn;
+    private Button pingProgressBtn;
     private Button testBtn;
 
     private String statusText = "";
@@ -42,7 +56,13 @@ public class DiscordWebhookScreen extends ScaledPanelScreen {
         this.notifyFinish = cfg.discordNotifyOnFinish;
         this.notifyMissing = cfg.discordNotifyOnMissingItem;
         this.notifyStop = cfg.discordNotifyOnStop;
+        this.notifyDisconnect = cfg.discordNotifyOnDisconnect;
+        this.notifyStartNext = cfg.discordNotifyOnStartNext;
+        this.notifyBatchEvents = cfg.discordNotifyBatchEvents;
+        this.progressIntervalPct = ProgressMilestoneTracker.snapProgressInterval(cfg.discordProgressIntervalPercent);
+        this.timeIntervalMins = ProgressMilestoneTracker.snapTimeInterval(cfg.discordTimeIntervalMinutes);
         this.includeStats = cfg.discordIncludeStats;
+        this.pingProgress = cfg.discordPingOnProgress;
     }
 
     @Override
@@ -56,7 +76,7 @@ public class DiscordWebhookScreen extends ScaledPanelScreen {
         this.enabledBtn = this.addRenderableWidget(Button.builder(Component.empty(), b -> {
             this.enabled = !this.enabled;
             this.updateLabels();
-        }).bounds(12, 26, 140, 18).build());
+        }).bounds(12, 23, 140, 16).build());
 
         this.addRenderableWidget(Button.builder(Component.literal("Paste URL"), b -> {
             String clip = Minecraft.getInstance().keyboardHandler.getClipboard();
@@ -66,51 +86,82 @@ public class DiscordWebhookScreen extends ScaledPanelScreen {
             } else {
                 this.setStatus("Clipboard is empty.", 0xFFFFAA55);
             }
-        }).bounds(PANEL_W - 144, 26, 68, 18).build());
+        }).bounds(PANEL_W - 144, 23, 68, 16).build());
 
         this.addRenderableWidget(Button.builder(Component.literal("Clear"), b -> {
             this.urlBox.setValue("");
             this.setStatus("Cleared webhook URL.", 0xFFFFCC66);
-        }).bounds(PANEL_W - 72, 26, 60, 18).build());
+        }).bounds(PANEL_W - 72, 23, 60, 16).build());
 
-        this.urlBox = new EditBox(this.font, 12, 60, PANEL_W - 24, 18, Component.literal("Webhook URL"));
+        this.urlBox = new EditBox(this.font, 12, 51, PANEL_W - 24, 16, Component.literal("Webhook URL"));
         this.urlBox.setMaxLength(512);
         this.urlBox.setHint(Component.literal("https://discord.com/api/webhooks/..."));
         this.urlBox.setValue(prevUrl);
         this.addRenderableWidget(this.urlBox);
 
-        this.usernameBox = new EditBox(this.font, 12, 95, 154, 18, Component.literal("Bot Name"));
+        this.usernameBox = new EditBox(this.font, 12, 79, 154, 16, Component.literal("Bot Name"));
         this.usernameBox.setMaxLength(80);
         this.usernameBox.setHint(Component.literal("AutoPalette"));
         this.usernameBox.setValue(prevUser);
         this.addRenderableWidget(this.usernameBox);
 
-        this.mentionBox = new EditBox(this.font, 174, 95, 154, 18, Component.literal("Mention"));
+        this.mentionBox = new EditBox(this.font, 174, 79, 154, 16, Component.literal("Mention"));
         this.mentionBox.setMaxLength(80);
         this.mentionBox.setHint(Component.literal("@here or <@userID>"));
         this.mentionBox.setValue(prevMention);
         this.addRenderableWidget(this.mentionBox);
 
         int toggleW = 154;
+        int h = 17;
         this.finishBtn = this.addRenderableWidget(Button.builder(Component.empty(), b -> {
             this.notifyFinish = !this.notifyFinish;
             this.updateLabels();
-        }).bounds(12, 126, toggleW, 18).build());
+        }).bounds(12, 101, toggleW, h).build());
 
         this.missingBtn = this.addRenderableWidget(Button.builder(Component.empty(), b -> {
             this.notifyMissing = !this.notifyMissing;
             this.updateLabels();
-        }).bounds(174, 126, toggleW, 18).build());
+        }).bounds(174, 101, toggleW, h).build());
 
         this.stopBtn = this.addRenderableWidget(Button.builder(Component.empty(), b -> {
             this.notifyStop = !this.notifyStop;
             this.updateLabels();
-        }).bounds(12, 148, toggleW, 18).build());
+        }).bounds(12, 120, toggleW, h).build());
+
+        this.disconnectBtn = this.addRenderableWidget(Button.builder(Component.empty(), b -> {
+            this.notifyDisconnect = !this.notifyDisconnect;
+            this.updateLabels();
+        }).bounds(174, 120, toggleW, h).build());
+
+        this.startNextBtn = this.addRenderableWidget(Button.builder(Component.empty(), b -> {
+            this.notifyStartNext = !this.notifyStartNext;
+            this.updateLabels();
+        }).bounds(12, 139, toggleW, h).build());
+
+        this.batchLogsBtn = this.addRenderableWidget(Button.builder(Component.empty(), b -> {
+            this.notifyBatchEvents = !this.notifyBatchEvents;
+            this.updateLabels();
+        }).bounds(174, 139, toggleW, h).build());
+
+        this.progressIntervalBtn = this.addRenderableWidget(Button.builder(Component.empty(), b -> {
+            this.progressIntervalPct = ProgressMilestoneTracker.nextProgressInterval(this.progressIntervalPct);
+            this.updateLabels();
+        }).bounds(12, 158, toggleW, h).build());
+
+        this.timeIntervalBtn = this.addRenderableWidget(Button.builder(Component.empty(), b -> {
+            this.timeIntervalMins = ProgressMilestoneTracker.nextTimeInterval(this.timeIntervalMins);
+            this.updateLabels();
+        }).bounds(174, 158, toggleW, h).build());
 
         this.statsBtn = this.addRenderableWidget(Button.builder(Component.empty(), b -> {
             this.includeStats = !this.includeStats;
             this.updateLabels();
-        }).bounds(174, 148, toggleW, 18).build());
+        }).bounds(12, 177, toggleW, h).build());
+
+        this.pingProgressBtn = this.addRenderableWidget(Button.builder(Component.empty(), b -> {
+            this.pingProgress = !this.pingProgress;
+            this.updateLabels();
+        }).bounds(174, 177, toggleW, h).build());
 
         this.testBtn = this.addRenderableWidget(Button.builder(Component.literal("Test Webhook"), b -> {
             String url = this.urlBox.getValue().trim();
@@ -126,14 +177,14 @@ public class DiscordWebhookScreen extends ScaledPanelScreen {
                         if (this.testBtn != null) this.testBtn.active = true;
                     })
             );
-        }).bounds(12, 200, 108, 20).build());
+        }).bounds(12, 224, 108, 20).build());
 
         this.addRenderableWidget(Button.builder(Component.literal("Save & Back"), b -> this.saveAndClose())
-                .bounds(128, 200, 114, 20).build());
+                .bounds(128, 224, 114, 20).build());
 
         this.addRenderableWidget(Button.builder(Component.literal("Cancel"), b ->
                 Minecraft.getInstance().gui.setScreen(this.parent))
-                .bounds(250, 200, 78, 20).build());
+                .bounds(250, 224, 78, 20).build());
 
         this.updateLabels();
     }
@@ -155,7 +206,13 @@ public class DiscordWebhookScreen extends ScaledPanelScreen {
         cfg.discordNotifyOnFinish = this.notifyFinish;
         cfg.discordNotifyOnMissingItem = this.notifyMissing;
         cfg.discordNotifyOnStop = this.notifyStop;
+        cfg.discordNotifyOnDisconnect = this.notifyDisconnect;
+        cfg.discordNotifyOnStartNext = this.notifyStartNext;
+        cfg.discordNotifyBatchEvents = this.notifyBatchEvents;
+        cfg.discordProgressIntervalPercent = this.progressIntervalPct;
+        cfg.discordTimeIntervalMinutes = this.timeIntervalMins;
         cfg.discordIncludeStats = this.includeStats;
+        cfg.discordPingOnProgress = this.pingProgress;
         cfg.save();
         Minecraft.getInstance().gui.setScreen(this.parent);
     }
@@ -170,27 +227,67 @@ public class DiscordWebhookScreen extends ScaledPanelScreen {
         this.finishBtn.setMessage(Component.literal("On Finish: " + (this.notifyFinish ? "§aON" : "§7OFF")));
         this.missingBtn.setMessage(Component.literal("Missing Item: " + (this.notifyMissing ? "§aON" : "§7OFF")));
         this.stopBtn.setMessage(Component.literal("On Stop/Err: " + (this.notifyStop ? "§aON" : "§7OFF")));
+        this.disconnectBtn.setMessage(Component.literal("Leave/Close: " + (this.notifyDisconnect ? "§aON" : "§7OFF")));
+        this.startNextBtn.setMessage(Component.literal("Start Next: " + (this.notifyStartNext ? "§aON" : "§7OFF")));
+        this.batchLogsBtn.setMessage(Component.literal("Batch Logs: " + (this.notifyBatchEvents ? "§aON" : "§7OFF")));
+        String progStr = ProgressMilestoneTracker.formatProgressInterval(this.progressIntervalPct);
+        this.progressIntervalBtn.setMessage(Component.literal("Progress: " + (this.progressIntervalPct > 0 ? "§b" + progStr : "§7Off")));
+        String timeStr = ProgressMilestoneTracker.formatTimeInterval(this.timeIntervalMins);
+        this.timeIntervalBtn.setMessage(Component.literal("Timed: " + (this.timeIntervalMins > 0 ? "§b" + timeStr : "§7Off")));
         this.statsBtn.setMessage(Component.literal("Include Stats: " + (this.includeStats ? "§aON" : "§7OFF")));
+        this.pingProgressBtn.setMessage(Component.literal("Ping Progress: " + (this.pingProgress ? "§aON" : "§7OFF")));
     }
 
     @Override
     protected void extractPanel(GuiGraphicsExtractor context, int mouseX, int mouseY, float delta) {
         context.fill(0, 0, PANEL_W, PANEL_H, 0x70101012);
         context.outline(0, 0, PANEL_W, PANEL_H, 0x55FFFFFF);
-        context.fill(0, 0, PANEL_W, 20, 0x66000000);
+        context.fill(0, 0, PANEL_W, 19, 0x66000000);
 
         context.centeredText(this.font, this.title, PANEL_W / 2, 6, 0xFFFFFFFF);
-        context.text(this.font, "Discord Webhook URL (saved until changed):", 12, 49, 0xFFCCCCCC);
-        context.text(this.font, "Sender Name:", 12, 84, 0xFFBBBBBB);
-        context.text(this.font, "Optional Ping / Mention:", 174, 84, 0xFFBBBBBB);
+        context.text(this.font, "Discord Webhook URL (saved until changed):", 12, 42, 0xFFCCCCCC);
+        context.text(this.font, "Sender Name:", 12, 70, 0xFFBBBBBB);
+        context.text(this.font, "Optional Ping / Mention:", 174, 70, 0xFFBBBBBB);
 
         String displayStatus = this.statusText.isEmpty()
                 ? "Persists in config/autopalette/config.json"
                 : this.statusText;
         int col = this.statusText.isEmpty() ? 0xFF8892A6 : this.statusColor;
-        context.centeredText(this.font, this.trimToWidth(displayStatus, PANEL_W - 24), PANEL_W / 2, 180, col);
+        context.centeredText(this.font, this.trimToWidth(displayStatus, PANEL_W - 24), PANEL_W / 2, 204, col);
 
         this.extractWidgets(context, mouseX, mouseY, delta);
+    }
+
+    @Override
+    protected void extractScreenOverlays(GuiGraphicsExtractor context, int screenMouseX, int screenMouseY) {
+        int lx = this.toLocalMouseX(screenMouseX);
+        int ly = this.toLocalMouseY(screenMouseY);
+        if (lx >= 174 && lx <= 328 && ly >= 120 && ly <= 137) {
+            context.setComponentTooltipForNextFrame(this.font, List.of(
+                    Component.literal("§cLeave / Close Alert"),
+                    Component.literal("§7Pings on server disconnect, kick,"),
+                    Component.literal("§7or Minecraft closing mid-painting."),
+                    Component.literal("§8Uses sync HTTP POST on shutdown.")
+            ), screenMouseX, screenMouseY);
+        } else if (lx >= 12 && lx <= 166 && ly >= 158 && ly <= 175) {
+            context.setComponentTooltipForNextFrame(this.font, List.of(
+                    Component.literal("§bProgress Interval"),
+                    Component.literal("§7Cycles: Off / 50% / 25% / 20% / 10%."),
+                    Component.literal("§7Also sends batch milestone updates.")
+            ), screenMouseX, screenMouseY);
+        } else if (lx >= 174 && lx <= 328 && ly >= 158 && ly <= 175) {
+            context.setComponentTooltipForNextFrame(this.font, List.of(
+                    Component.literal("§bTimed Heartbeat"),
+                    Component.literal("§7Cycles: Off / 5m / 10m / 15m / 30m / 60m."),
+                    Component.literal("§8Helps detect hard power cuts or crashes.")
+            ), screenMouseX, screenMouseY);
+        } else if (lx >= 174 && lx <= 328 && ly >= 177 && ly <= 194) {
+            context.setComponentTooltipForNextFrame(this.font, List.of(
+                    Component.literal("§ePing on Progress"),
+                    Component.literal("§7Includes your @mention on progress"),
+                    Component.literal("§7and timed status embeds when ON.")
+            ), screenMouseX, screenMouseY);
+        }
     }
 
     @Override

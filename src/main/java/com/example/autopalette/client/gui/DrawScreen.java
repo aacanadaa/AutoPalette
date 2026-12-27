@@ -4,10 +4,13 @@ package com.example.autopalette.client.gui;
 
 import com.example.autopalette.client.automation.ArtTitleFormatter;
 import com.example.autopalette.client.automation.BatchAutomationManager;
+import com.example.autopalette.client.automation.BatchQueueHelper;
 import com.example.autopalette.client.automation.ContainerPicker;
+import com.example.autopalette.client.automation.EtaPredictor;
 import com.example.autopalette.client.config.AutoPaletteConfig;
 import com.example.autopalette.client.painter.AutoPainter;
 import com.example.autopalette.client.palette.DitherEngine;
+import com.example.autopalette.client.palette.PaletteFilterHelper;
 import com.example.autopalette.client.state.ArtMapCache;
 import com.example.autopalette.client.util.ImageFileHelper;
 import com.example.autopalette.client.util.MaterialHighlighter;
@@ -17,6 +20,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Set;
 import com.mojang.blaze3d.platform.InputConstants;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
@@ -95,15 +99,18 @@ public class DrawScreen extends ScaledPanelScreen {
     private Button flowBtn;
     private Button maxColorsBtn;
     private Button dyesOnlyBtn;
+    private Button settingsPaletteBtn;
     private Button delayMinusBtn;
     private Button delayPlusBtn;
     private Button smoothCamBtn;
     private Button verifyBtn;
     private Button autoSaveBtn;
     private EditBox autoSaveBox;
+    private Button soundAlertsBtn;
 
     // Materials tab widgets
     private Button matFilterBtn;
+    private Button matPaletteBtn;
     private Button matInfBtn;
     private Button matHighlightBtn;
     private Button matExportBtn;
@@ -117,8 +124,11 @@ public class DrawScreen extends ScaledPanelScreen {
     private Button pickOutputBtn;
     private Button noLookBtn;
     private Button useFolderBtn;
+    private Button batchIdxPrevBtn;
     private Button resetBatchBtn;
+    private Button batchIdxNextBtn;
     private Button clearContainersBtn;
+    private Button pickBatchBtn;
     private Button startBatchBtn;
 
     // Right column & bottom bar widgets
@@ -134,6 +144,7 @@ public class DrawScreen extends ScaledPanelScreen {
 
     // Cached filtered material list for current frame / click hit testing
     private final List<ArtMapCache.MaterialEntry> displayedMaterials = new ArrayList<>();
+    private final List<Path> cachedBatchImages = new ArrayList<>();
     private ArtMapCache.MaterialEntry hoveredMaterial = null;
     private int hoveredHaveCount = 0;
 
@@ -141,7 +152,7 @@ public class DrawScreen extends ScaledPanelScreen {
     private boolean lastPaused = false;
 
     public DrawScreen() {
-        super(Component.literal("AutoPalette Turbo v2.0.4"), PANEL_W, PANEL_H);
+        super(Component.literal("AutoPalette Turbo v2.0.8"), PANEL_W, PANEL_H);
         ArtMapCache.INSTANCE.ensureLoadedFromDisk();
     }
 
@@ -160,6 +171,7 @@ public class DrawScreen extends ScaledPanelScreen {
         AutoPaletteConfig cfg = AutoPaletteConfig.get();
         this.currentFolder = ImageFileHelper.resolveSafeSubfolder(AutoPaletteConfig.getImagesDir(), cfg.currentSubfolder);
         this.refreshDirectory();
+        this.refreshBatchImagesCache();
 
         // === Top Header Bar: Donate to Saori Ayers on DC ===
         this.donateAmountBox = new EditBox(this.font, 370, 2, 54, 15, Component.literal("Donate Amount"));
@@ -203,6 +215,7 @@ public class DrawScreen extends ScaledPanelScreen {
             cfg.activeTab = 2;
             cfg.save();
             this.showDitherPicker = false;
+            this.refreshBatchImagesCache();
             this.updateAllLabels();
             this.updateVisibility();
         }).bounds(cx + 114, 22, 52, 17).build());
@@ -280,14 +293,18 @@ public class DrawScreen extends ScaledPanelScreen {
             ArtMapCache.INSTANCE.reprocessCurrentImage();
             ArtMapCache.INSTANCE.setMaterialScrollOffset(0);
             this.updateAllLabels();
-        }).bounds(cx, 122, 81, 18).build());
+        }).bounds(cx, 122, 56, 18).build());
 
         this.dyesOnlyBtn = this.addRenderableWidget(Button.builder(Component.empty(), b -> {
             cfg.dyesOnly = !cfg.dyesOnly;
             cfg.save();
             ArtMapCache.INSTANCE.reprocessCurrentImage();
             this.updateAllLabels();
-        }).bounds(cx + 85, 122, 81, 18).build());
+        }).bounds(cx + 58, 122, 52, 18).build());
+
+        this.settingsPaletteBtn = this.addRenderableWidget(Button.builder(Component.empty(), b ->
+                Minecraft.getInstance().gui.setScreen(new PaletteFilterScreen(this)))
+                .bounds(cx + 112, 122, 54, 18).build());
 
         this.delayMinusBtn = this.addRenderableWidget(Button.builder(Component.literal("-"), b -> {
             cfg.stepSpeedFaster();
@@ -323,7 +340,7 @@ public class DrawScreen extends ScaledPanelScreen {
             this.updateAllLabels();
         }).bounds(cx, 162, 54, 18).build());
 
-        this.autoSaveBox = new EditBox(this.font, cx + 58, 162, 108, 18, Component.literal("Save Name"));
+        this.autoSaveBox = new EditBox(this.font, cx + 58, 162, 88, 18, Component.literal("Save Name"));
         this.autoSaveBox.setMaxLength(32);
         this.autoSaveBox.setHint(Component.literal(cfg.autoTitleEnabled ? "auto-title ON" : "artmap name"));
         this.autoSaveBox.setValue(cfg.saveName);
@@ -333,26 +350,37 @@ public class DrawScreen extends ScaledPanelScreen {
         });
         this.addRenderableWidget(this.autoSaveBox);
 
+        this.soundAlertsBtn = this.addRenderableWidget(Button.builder(Component.empty(), b -> {
+            cfg.soundAlerts = !cfg.soundAlerts;
+            cfg.save();
+            ArtMapCache.INSTANCE.setNotice("Sound alerts: " + (cfg.soundAlerts ? "ON" : "OFF"), cfg.soundAlerts ? 0xFF66FF88 : 0xFFFFCC66);
+            this.updateAllLabels();
+        }).bounds(cx + 148, 162, 18, 18).build());
+
         // === Materials Tab ===
         this.matFilterBtn = this.addRenderableWidget(Button.builder(Component.empty(), b -> {
             cfg.materialsMissingOnly = !cfg.materialsMissingOnly;
             cfg.save();
             ArtMapCache.INSTANCE.setMaterialScrollOffset(0);
             this.updateAllLabels();
-        }).bounds(cx, 42, 42, 18).build());
+        }).bounds(cx, 42, 30, 18).build());
+
+        this.matPaletteBtn = this.addRenderableWidget(Button.builder(Component.empty(), b ->
+                Minecraft.getInstance().gui.setScreen(new PaletteFilterScreen(this)))
+                .bounds(cx + 32, 42, 52, 18).build());
 
         this.matInfBtn = this.addRenderableWidget(Button.builder(Component.empty(), b -> {
             cfg.infinitePaint = !cfg.infinitePaint;
             cfg.save();
             ArtMapCache.INSTANCE.setMaterialScrollOffset(0);
             this.updateAllLabels();
-        }).bounds(cx + 44, 42, 42, 18).build());
+        }).bounds(cx + 86, 42, 30, 18).build());
 
         this.matHighlightBtn = this.addRenderableWidget(Button.builder(Component.empty(), b -> this.toggleGlobalHighlight())
-                .bounds(cx + 88, 42, 38, 18).build());
+                .bounds(cx + 118, 42, 23, 18).build());
 
-        this.matExportBtn = this.addRenderableWidget(Button.builder(Component.literal("Exp"), b -> this.exportMaterials())
-                .bounds(cx + 128, 42, 38, 18).build());
+        this.matExportBtn = this.addRenderableWidget(Button.builder(Component.literal("Ex"), b -> this.exportMaterials())
+                .bounds(cx + 143, 42, 23, 18).build());
 
         // === Auto Tab ===
         this.autoInfBtn = this.addRenderableWidget(Button.builder(Component.empty(), b -> {
@@ -405,29 +433,63 @@ public class DrawScreen extends ScaledPanelScreen {
         this.useFolderBtn = this.addRenderableWidget(Button.builder(Component.literal("Use Folder"), b -> {
             String rel = ImageFileHelper.toRelativeString(AutoPaletteConfig.getImagesDir(), this.currentFolder);
             cfg.batchFolderRelative = rel;
-            cfg.batchStartIndex = 0;
+            cfg.batchCustomSelectionActive = false;
+            cfg.batchSelectedFiles.clear();
+            this.refreshBatchImagesCache();
+            int startIdx = 0;
+            Path selected = ArtMapCache.INSTANCE.getSelectedImagePath();
+            if (selected != null) {
+                Path selNorm = selected.toAbsolutePath().normalize();
+                for (int i = 0; i < this.cachedBatchImages.size(); i++) {
+                    if (this.cachedBatchImages.get(i).equals(selNorm)) {
+                        startIdx = i;
+                        break;
+                    }
+                }
+            }
+            cfg.batchStartIndex = startIdx;
             cfg.save();
-            int count = ImageFileHelper.listImagesInFolder(this.currentFolder).size();
-            ArtMapCache.INSTANCE.setNotice("Batch folder: " + count + " images", 0xFF66FF88);
+            int count = this.cachedBatchImages.size();
+            String msg = count > 0
+                    ? "Batch folder: " + count + " images (start #" + (startIdx + 1) + ")"
+                    : "Batch folder: 0 images";
+            ArtMapCache.INSTANCE.setNotice(msg, 0xFF66FF88);
             this.updateAllLabels();
             this.updateVisibility();
-        }).bounds(cx, 167, 74, 18).build());
+        }).bounds(cx, 167, 68, 18).build());
 
-        this.resetBatchBtn = this.addRenderableWidget(Button.builder(Component.literal("Idx #1"), b -> {
+        this.batchIdxPrevBtn = this.addRenderableWidget(Button.builder(Component.literal("-"), b -> this.stepBatchStartIndex(-1))
+                .bounds(cx + 70, 167, 14, 18).build());
+
+        this.resetBatchBtn = this.addRenderableWidget(Button.builder(Component.literal("#1"), b -> {
+            cfg.batchCustomSelectionActive = false;
+            cfg.batchSelectedFiles.clear();
             cfg.batchStartIndex = 0;
             cfg.save();
-            ArtMapCache.INSTANCE.setNotice("Batch index reset to #1.", 0xFFFFDD66);
+            String first = this.cachedBatchImages.isEmpty() ? "" : ": " + this.cachedBatchImages.get(0).getFileName();
+            ArtMapCache.INSTANCE.setNotice("Batch reset to all (start #1)" + first, 0xFFFFDD66);
             this.updateAllLabels();
-        }).bounds(cx + 77, 167, 44, 18).build());
+            this.updateVisibility();
+        }).bounds(cx + 85, 167, 38, 18).build());
 
-        this.clearContainersBtn = this.addRenderableWidget(Button.builder(Component.literal("ClrBox"), b -> {
+        this.batchIdxNextBtn = this.addRenderableWidget(Button.builder(Component.literal("+"), b -> this.stepBatchStartIndex(1))
+                .bounds(cx + 124, 167, 14, 18).build());
+
+        this.clearContainersBtn = this.addRenderableWidget(Button.builder(Component.literal("Clr"), b -> {
             cfg.supplyContainers.clear();
             cfg.outputContainer = null;
             cfg.save();
             this.autoContainerScroll = 0;
             ArtMapCache.INSTANCE.setNotice("Cleared bound containers.", 0xFFFFCC66);
             this.updateAllLabels();
-        }).bounds(cx + 124, 167, 42, 18).build());
+        }).bounds(cx + 140, 167, 26, 18).build());
+
+        this.pickBatchBtn = this.addRenderableWidget(Button.builder(Component.literal("Pick"), b -> {
+            cfg.save();
+            Path batchFolder = ImageFileHelper.resolveSafeSubfolder(AutoPaletteConfig.getImagesDir(), cfg.batchFolderRelative);
+            this.refreshBatchImagesCache();
+            Minecraft.getInstance().gui.setScreen(new BatchSelectionScreen(this, batchFolder, this.cachedBatchImages));
+        }).bounds(cx, 202, 34, 19).build());
 
         this.startBatchBtn = this.addRenderableWidget(Button.builder(Component.empty(), b -> {
             Path folder = ImageFileHelper.resolveSafeSubfolder(AutoPaletteConfig.getImagesDir(), cfg.batchFolderRelative);
@@ -435,7 +497,7 @@ public class DrawScreen extends ScaledPanelScreen {
             if (BatchAutomationManager.INSTANCE.startFolderBatch(folder)) {
                 this.onClose();
             }
-        }).bounds(cx, 202, 166, 19).build());
+        }).bounds(cx + 36, 202, 130, 19).build());
 
         // === Right Column: Preview & Controls ===
         this.previewToggleBtn = this.addRenderableWidget(Button.builder(Component.empty(), b -> {
@@ -609,6 +671,7 @@ public class DrawScreen extends ScaledPanelScreen {
         }
         this.directoryEntries.addAll(ImageFileHelper.listDirectory(cur));
         this.clampFileScroll();
+        this.refreshBatchImagesCache();
     }
 
     private int getRowHeight() {
@@ -676,8 +739,16 @@ public class DrawScreen extends ScaledPanelScreen {
         this.orderBtn.setMessage(Component.literal("Order: " + shortOrder));
         this.flowBtn.setMessage(Component.literal("Flow: " + (cfg.turboFlowLines ? "§aON" : "§7OFF")));
         int limit = ArtMapCache.COLOR_LIMITS[cfg.maxColorsIndex];
-        this.maxColorsBtn.setMessage(Component.literal("Colors: " + (limit == -1 ? "All" : String.valueOf(limit))));
-        this.dyesOnlyBtn.setMessage(Component.literal("Dyes: " + (cfg.dyesOnly ? "§aON" : "§7OFF")));
+        this.maxColorsBtn.setMessage(Component.literal("Col:" + (limit == -1 ? "All" : String.valueOf(limit))));
+        this.dyesOnlyBtn.setMessage(Component.literal("Dyes:" + (cfg.dyesOnly ? "§aON" : "§7OFF")));
+        String paletteBadge = PaletteFilterHelper.shortBadge(
+                cfg.materialFilterMode,
+                cfg.disabledMaterialIds,
+                cfg.allowedMaterialIds,
+                cfg.allowCoalShading,
+                cfg.allowFeatherShading
+        );
+        this.settingsPaletteBtn.setMessage(Component.literal(paletteBadge));
         if (cfg.isTurboMode()) {
             this.smoothCamBtn.setMessage(Component.literal("Bkt:" + (cfg.turboBucketFill ? "§aON" : "§7OFF")));
         } else {
@@ -685,9 +756,11 @@ public class DrawScreen extends ScaledPanelScreen {
         }
         this.verifyBtn.setMessage(Component.literal("Vfy:" + (cfg.autoVerify ? "§aON" : "§7OFF")));
         this.autoSaveBtn.setMessage(Component.literal("Save:" + (cfg.autoSave ? "§aON" : "§7OFF")));
+        this.soundAlertsBtn.setMessage(Component.literal(cfg.soundAlerts ? "§a♪" : "§7♪"));
 
-        this.matFilterBtn.setMessage(Component.literal(cfg.materialsMissingOnly ? "§eMiss" : "All"));
-        this.matInfBtn.setMessage(Component.literal("1x:" + (cfg.infinitePaint ? "§aON" : "§7OFF")));
+        this.matFilterBtn.setMessage(Component.literal(cfg.materialsMissingOnly ? "§eMis" : "All"));
+        this.matPaletteBtn.setMessage(Component.literal(paletteBadge));
+        this.matInfBtn.setMessage(Component.literal(cfg.infinitePaint ? "§a1x" : "§7Nx"));
         String hlLabel;
         if (!MaterialHighlighter.isActive()) {
             hlLabel = "Highlight: §7OFF";
@@ -703,9 +776,24 @@ public class DrawScreen extends ScaledPanelScreen {
         this.autoOffhandBtn.setMessage(Component.literal("Offhand: " + (cfg.autoOffhandCanvas ? "§aON" : "§7OFF")));
         this.autoTitleBtn.setMessage(Component.literal("Title: " + (cfg.autoTitleEnabled ? "§aON" : "§7OFF")));
         this.noLookBtn.setMessage(Component.literal(cfg.openContainersNoLook ? "§aNoLook" : "§7Look"));
-        int folderCount = this.getBatchFolderImageCount(cfg);
-        this.startBatchBtn.setMessage(Component.literal("START FOLDER BATCH (" + folderCount + ")"));
-        this.resetBatchBtn.setMessage(Component.literal("Idx #" + (cfg.batchStartIndex + 1)));
+        int folderCount = this.cachedBatchImages.size();
+        int startIdx = BatchAutomationManager.clampBatchStartIndex(cfg.batchStartIndex, folderCount);
+        int selectedCount = this.getEffectiveSelectedBatchNames(cfg).size();
+        if (cfg.batchCustomSelectionActive) {
+            this.resetBatchBtn.setMessage(Component.literal(selectedCount + "/" + folderCount));
+            this.startBatchBtn.setMessage(Component.literal("START SEL (" + selectedCount + "/" + folderCount + ")"));
+        } else if (folderCount == 0) {
+            this.startBatchBtn.setMessage(Component.literal("START BATCH (0)"));
+            this.resetBatchBtn.setMessage(Component.literal("#0"));
+        } else if (startIdx == 0) {
+            this.startBatchBtn.setMessage(Component.literal("START BATCH (" + folderCount + ")"));
+            this.resetBatchBtn.setMessage(Component.literal("#1/" + folderCount));
+        } else {
+            this.startBatchBtn.setMessage(Component.literal(
+                    "START #" + (startIdx + 1) + "-" + folderCount + " (" + (folderCount - startIdx) + ")"
+            ));
+            this.resetBatchBtn.setMessage(Component.literal("#" + (startIdx + 1) + "/" + folderCount));
+        }
 
         this.previewToggleBtn.setMessage(Component.literal(cfg.showMappedPreview ? "Preview: §bMapped" : "Preview: §eOriginal"));
         this.webhookBtn.setMessage(Component.literal("Webhook " + (cfg.isWebhookConfigured() ? "§a●" : "§7○")));
@@ -763,6 +851,8 @@ public class DrawScreen extends ScaledPanelScreen {
         this.maxColorsBtn.active = enableSettingsWidgets;
         this.dyesOnlyBtn.visible = inSettings;
         this.dyesOnlyBtn.active = enableSettingsWidgets;
+        this.settingsPaletteBtn.visible = inSettings;
+        this.settingsPaletteBtn.active = enableSettingsWidgets;
         this.delayMinusBtn.visible = inSettings;
         this.delayMinusBtn.active = enableSettingsWidgets;
         this.delayPlusBtn.visible = inSettings;
@@ -775,9 +865,13 @@ public class DrawScreen extends ScaledPanelScreen {
         this.autoSaveBtn.active = enableSettingsWidgets;
         this.autoSaveBox.visible = inSettings && !this.showDitherPicker;
         this.autoSaveBox.setEditable(enableSettingsWidgets);
+        this.soundAlertsBtn.visible = inSettings;
+        this.soundAlertsBtn.active = enableSettingsWidgets;
 
         this.matFilterBtn.visible = inMaterials;
         this.matFilterBtn.active = inMaterials;
+        this.matPaletteBtn.visible = inMaterials;
+        this.matPaletteBtn.active = inMaterials;
         this.matInfBtn.visible = inMaterials;
         this.matInfBtn.active = inMaterials;
         this.matHighlightBtn.visible = inMaterials;
@@ -786,7 +880,9 @@ public class DrawScreen extends ScaledPanelScreen {
         this.matExportBtn.active = inMaterials && !ArtMapCache.INSTANCE.getMaterialsList().isEmpty();
 
         boolean busy = BatchAutomationManager.INSTANCE.isActive() || AutoPainter.INSTANCE.isActive();
-        int folderCount = this.getBatchFolderImageCount(cfg);
+        int folderCount = this.cachedBatchImages.size();
+        int startIdx = BatchAutomationManager.clampBatchStartIndex(cfg.batchStartIndex, folderCount);
+        int selectedCount = this.getEffectiveSelectedBatchNames(cfg).size();
 
         this.autoInfBtn.visible = inAuto;
         this.autoInfBtn.active = inAuto;
@@ -804,12 +900,18 @@ public class DrawScreen extends ScaledPanelScreen {
         this.noLookBtn.active = inAuto;
         this.useFolderBtn.visible = inAuto;
         this.useFolderBtn.active = inAuto;
+        this.batchIdxPrevBtn.visible = inAuto;
+        this.batchIdxPrevBtn.active = inAuto && folderCount > 1 && (cfg.batchCustomSelectionActive || startIdx > 0);
         this.resetBatchBtn.visible = inAuto;
-        this.resetBatchBtn.active = inAuto;
+        this.resetBatchBtn.active = inAuto && folderCount > 0 && (cfg.batchCustomSelectionActive || startIdx > 0);
+        this.batchIdxNextBtn.visible = inAuto;
+        this.batchIdxNextBtn.active = inAuto && folderCount > 1 && (cfg.batchCustomSelectionActive || startIdx < folderCount - 1);
         this.clearContainersBtn.visible = inAuto;
         this.clearContainersBtn.active = inAuto;
+        this.pickBatchBtn.visible = inAuto;
+        this.pickBatchBtn.active = inAuto && folderCount > 0;
         this.startBatchBtn.visible = inAuto;
-        this.startBatchBtn.active = inAuto && !busy && folderCount > 0;
+        this.startBatchBtn.active = inAuto && !busy && selectedCount > 0;
 
         this.drawBtn.visible = !busy;
         this.drawBtn.active = !busy && ArtMapCache.INSTANCE.hasActiveArtMap();
@@ -902,7 +1004,7 @@ public class DrawScreen extends ScaledPanelScreen {
                 tip.add(Component.literal("§7Need: §f" + req + " §8(" + stacks + "s+" + rem + ")"));
             }
             tip.add(Component.literal((this.hoveredHaveCount >= req ? "§a" : (this.hoveredHaveCount > 0 ? "§e" : "§c")) + "Have: " + this.hoveredHaveCount));
-            tip.add(Component.literal(focused ? "§6Click to stop focusing" : "§8Click to highlight only this"));
+            tip.add(Component.literal(focused ? "§6L-click: stop focus §8· §cR-click: disable" : "§8L-click: highlight · R-click: disable"));
             context.setComponentTooltipForNextFrame(this.font, tip, screenMouseX, screenMouseY);
             return;
         }
@@ -910,7 +1012,21 @@ public class DrawScreen extends ScaledPanelScreen {
         int localY = this.toLocalMouseY(screenMouseY);
         int cx = CENTER_X;
         if (cfg.activeTab == 0 && !this.showDitherPicker) {
-            if (localX >= cx + 15 && localX <= cx + 49 && localY >= 142 && localY <= 160) {
+            if (localX >= cx + 112 && localX <= cx + 166 && localY >= 122 && localY <= 140) {
+                List<Component> tip = List.of(
+                        Component.literal("§dPalette & Material Filter"),
+                        Component.literal("§7Mode: §f" + PaletteFilterHelper.modeDisplayName(cfg.materialFilterMode)),
+                        Component.literal("§7Coal: " + (cfg.allowCoalShading ? "§aON" : "§cOFF") + " §8· §7Feather: " + (cfg.allowFeatherShading ? "§aON" : "§cOFF")),
+                        Component.literal("§8Click to disable or whitelist materials.")
+                );
+                context.setComponentTooltipForNextFrame(this.font, tip, screenMouseX, screenMouseY);
+            } else if (localX >= cx + 148 && localX <= cx + 166 && localY >= 162 && localY <= 180) {
+                context.setComponentTooltipForNextFrame(this.font, List.of(
+                        Component.literal("§bSound Alerts: " + (cfg.soundAlerts ? "§aON" : "§7OFF")),
+                        Component.literal("§7Plays subtle sounds on finish, stop,"),
+                        Component.literal("§7missing material, or stall warning.")
+                ), screenMouseX, screenMouseY);
+            } else if (localX >= cx + 15 && localX <= cx + 49 && localY >= 142 && localY <= 160) {
                 List<Component> tip = List.of(
                         Component.literal("§dSpeed: §f" + cfg.getSpeedLabel() + " §8(- faster / + slower)"),
                         Component.literal("§7AUTO: §fProbes server cooldown + flowBrush"),
@@ -942,6 +1058,14 @@ public class DrawScreen extends ScaledPanelScreen {
                     context.setComponentTooltipForNextFrame(this.font, tip, screenMouseX, screenMouseY);
                 }
             }
+            return;
+        }
+        if (cfg.activeTab == 1 && localX >= cx + 32 && localX <= cx + 84 && localY >= 42 && localY <= 60) {
+            context.setComponentTooltipForNextFrame(this.font, List.of(
+                    Component.literal("§dPalette & Material Filter"),
+                    Component.literal("§7Mode: §f" + PaletteFilterHelper.modeDisplayName(cfg.materialFilterMode)),
+                    Component.literal("§8Disable dyes or switch to Allowed Only.")
+            ), screenMouseX, screenMouseY);
             return;
         }
         if (cfg.activeTab == 2) {
@@ -982,23 +1106,100 @@ public class DrawScreen extends ScaledPanelScreen {
                         Component.literal("§7ON: opens containers without rotating."),
                         Component.literal("§8OFF: rotates to look (strict anti-cheat).")
                 ), screenMouseX, screenMouseY);
-            } else if (localX >= cx && localX <= cx + 74 && localY >= 167 && localY <= 185) {
+            } else if (localX >= cx && localX <= cx + 68 && localY >= 167 && localY <= 185) {
                 context.setComponentTooltipForNextFrame(this.font, List.of(
                         Component.literal("§fUse Current Folder"),
                         Component.literal("§7Binds the folder shown on the left"),
-                        Component.literal("§7and sorts tiles naturally (r1_c2 < r1_c10).")
+                        Component.literal("§7and sorts tiles naturally (r1_c2 < r1_c10)."),
+                        Component.literal("§8Starts on selected image if inside folder.")
                 ), screenMouseX, screenMouseY);
+            } else if (localX >= cx + 70 && localX <= cx + 138 && localY >= 167 && localY <= 185) {
+                int count = this.cachedBatchImages.size();
+                if (cfg.batchCustomSelectionActive) {
+                    int sel = this.getEffectiveSelectedBatchNames(cfg).size();
+                    context.setComponentTooltipForNextFrame(this.font, List.of(
+                            Component.literal("§aCustom Selection: §f" + sel + "/" + count),
+                            Component.literal("§7Use §fPick§7, checkboxes, or right-click files."),
+                            Component.literal("§8Click §f-/+/#§8 to switch back to range mode.")
+                    ), screenMouseX, screenMouseY);
+                } else {
+                    int startIdx = BatchAutomationManager.clampBatchStartIndex(cfg.batchStartIndex, count);
+                    String startName = count > 0 ? this.cachedBatchImages.get(startIdx).getFileName().toString() : "none";
+                    context.setComponentTooltipForNextFrame(this.font, List.of(
+                            Component.literal("§aBatch Start Image: §f" + (count > 0 ? "#" + (startIdx + 1) + "/" + count : "#0")),
+                            Component.literal("§7File: §f" + startName),
+                            Component.literal("§7Use §f-/+§7, scroll, or click a file on left"),
+                            Component.literal("§8Click §f#§8 to reset to #1.")
+                    ), screenMouseX, screenMouseY);
+                }
+            } else if (localX >= cx + 140 && localX <= cx + 166 && localY >= 167 && localY <= 185) {
+                context.setComponentTooltipForNextFrame(this.font, List.of(
+                        Component.literal("§eClear Containers"),
+                        Component.literal("§7Removes all bound Supply & Output boxes.")
+                ), screenMouseX, screenMouseY);
+            } else if (localX >= cx && localX <= cx + 34 && localY >= 202 && localY <= 221) {
+                context.setComponentTooltipForNextFrame(this.font, List.of(
+                        Component.literal("§aPick Specific Artmaps"),
+                        Component.literal("§7Open checklist to choose exact tiles."),
+                        Component.literal("§8Or click checkboxes / right-click files on left.")
+                ), screenMouseX, screenMouseY);
+            } else if (localX >= cx + 36 && localX <= cx + 166 && localY >= 202 && localY <= 221) {
+                int count = this.cachedBatchImages.size();
+                int startIdx = BatchAutomationManager.clampBatchStartIndex(cfg.batchStartIndex, count);
+                int toRun = this.getEffectiveSelectedBatchNames(cfg).size();
+                long estTotalMs = toRun > 0 ? this.estimateBatchTotalMillis(cfg, toRun) : -1L;
+                List<Component> tip = new ArrayList<>();
+                if (cfg.batchCustomSelectionActive) {
+                    tip.add(Component.literal("§dCustom Batch: §f" + toRun + "/" + count + " selected"));
+                } else {
+                    tip.add(Component.literal("§dFolder Batch: §f" + (toRun > 0 ? "#" + (startIdx + 1) + "–#" + count + " (" + toRun + " images)" : "empty")));
+                }
+                if (estTotalMs > 0L) {
+                    tip.add(Component.literal("§7Est. Total Time: §b~" + EtaPredictor.formatEtaShort(estTotalMs)));
+                }
+                tip.add(Component.literal("§8Uses shared settings & auto-saves each tile."));
+                context.setComponentTooltipForNextFrame(this.font, tip, screenMouseX, screenMouseY);
+            }
+        }
+
+        // Right-column progress bar / status ETA tooltip (all tabs)
+        if (localX >= RIGHT_X && localX <= RIGHT_X + RIGHT_W && localY >= 172 && localY <= 189) {
+            boolean batchActive = BatchAutomationManager.INSTANCE.isActive();
+            boolean painterActive = AutoPainter.INSTANCE.isActive();
+            if (batchActive || painterActive) {
+                List<Component> tip = new ArrayList<>();
+                long pEta = batchActive
+                        ? BatchAutomationManager.INSTANCE.getCurrentPaintingEtaMillis()
+                        : AutoPainter.INSTANCE.getEstimatedRemainingMillis();
+                tip.add(Component.literal("§bLive Time Prediction"));
+                tip.add(Component.literal("§7Painting ETA: §f" + (pEta >= 0L ? "~" + EtaPredictor.formatEtaShort(pEta) : "calibrating...")));
+                if (batchActive && BatchAutomationManager.INSTANCE.isBatchMode()) {
+                    long bEta = BatchAutomationManager.INSTANCE.getBatchRemainingEtaMillis();
+                    tip.add(Component.literal("§7Batch ETA: §f" + (bEta >= 0L ? "~" + EtaPredictor.formatEtaShort(bEta) : "calibrating...")));
+                }
+                context.setComponentTooltipForNextFrame(this.font, tip, screenMouseX, screenMouseY);
+            } else if (ArtMapCache.INSTANCE.hasActiveArtMap()) {
+                long staticMs = this.estimateSinglePaintingMillis(cfg);
+                if (staticMs > 0L) {
+                    context.setComponentTooltipForNextFrame(this.font, List.of(
+                            Component.literal("§bEstimated Paint Time: §f~" + EtaPredictor.formatEtaShort(staticMs)),
+                            Component.literal("§8Updates live once painting begins.")
+                    ), screenMouseX, screenMouseY);
+                }
             }
         }
     }
 
     private void renderDirectoryBrowser(GuiGraphicsExtractor context, int mouseX, int mouseY) {
+        AutoPaletteConfig cfg = AutoPaletteConfig.get();
         int lx = LEFT_X;
         int ly = LIST_Y;
         context.fill(lx, ly, lx + LEFT_W, ly + LIST_H, 0x52000000);
         context.outline(lx, ly, LEFT_W, LIST_H, 0x38FFFFFF);
 
-        boolean thumbs = AutoPaletteConfig.get().showDirectoryPreviews;
+        boolean thumbs = cfg.showDirectoryPreviews;
+        boolean showBatchCheckboxes = cfg.activeTab == 2 && this.isViewingBoundBatchFolder(cfg);
+        Set<String> effectiveSelected = showBatchCheckboxes ? this.getEffectiveSelectedBatchNames(cfg) : Set.of();
         int rowH = this.getRowHeight();
         int visible = this.getVisibleFileRows();
         int scroll = ArtMapCache.INSTANCE.getFileScrollOffset();
@@ -1043,9 +1244,23 @@ public class DrawScreen extends ScaledPanelScreen {
                         }
                         textX = lx + 26;
                     }
-                    int maxLabelW = (lx + LEFT_W - 7) - textX;
-                    String label = this.trimToWidth(entry.getFileName().toString(), maxLabelW);
-                    context.text(this.font, label, textX, ry + (rowH - 8) / 2, isSelected ? 0xFF88FFAA : 0xFFF0F0F0);
+                    String fileName = entry.getFileName().toString();
+                    boolean batchIncluded = !showBatchCheckboxes || effectiveSelected.contains(fileName);
+                    int rightEdge = lx + LEFT_W - 7;
+                    if (showBatchCheckboxes) {
+                        int cbX = lx + LEFT_W - 18;
+                        int cbY = ry + (rowH - 11) / 2;
+                        context.fill(cbX, cbY, cbX + 11, cbY + 11, batchIncluded ? 0xCC1E6B38 : 0xAA000000);
+                        context.outline(cbX, cbY, 11, 11, batchIncluded ? 0xFF55FF88 : 0x88FFFFFF);
+                        if (batchIncluded) {
+                            context.text(this.font, "§a✓", cbX + 2, cbY + 1, 0xFF66FF88);
+                        }
+                        rightEdge = cbX - 3;
+                    }
+                    int maxLabelW = rightEdge - textX;
+                    String label = this.trimToWidth(fileName, maxLabelW);
+                    int color = isSelected ? 0xFF88FFAA : (batchIncluded ? 0xFFF0F0F0 : 0xFF888888);
+                    context.text(this.font, label, textX, ry + (rowH - 8) / 2, color);
                 }
             }
         }
@@ -1060,8 +1275,10 @@ public class DrawScreen extends ScaledPanelScreen {
             context.fill(barX, thumbY, barX + 3, thumbY + thumbH, 0x88FFFFFF);
         }
 
-        String footer = this.directoryEntries.size() + " items" + (thumbs ? " · thumbs" : "");
-        context.text(this.font, footer, lx + 2, ly + LIST_H + 3, 0xFFBBBBBB);
+        String footer = showBatchCheckboxes
+                ? "§a✓ " + effectiveSelected.size() + "/" + this.cachedBatchImages.size() + " §7· box/R-click"
+                : this.directoryEntries.size() + " items" + (thumbs ? " · thumbs" : "");
+        context.text(this.font, this.trimToWidth(footer, LEFT_W - 4), lx + 2, ly + LIST_H + 3, 0xFFBBBBBB);
     }
 
     private void renderSettingsInfo(GuiGraphicsExtractor context) {
@@ -1088,14 +1305,28 @@ public class DrawScreen extends ScaledPanelScreen {
             String name = this.trimToWidth(ArtMapCache.INSTANCE.getSelectedImageName(), CENTER_W - 10);
             context.text(this.font, name, cx + 5, iy + 5, 0xFF88FFAA);
             String dims = ArtMapCache.INSTANCE.getCachedSourceWidth() + "x" + ArtMapCache.INSTANCE.getCachedSourceHeight()
-                    + " · " + ArtMapCache.INSTANCE.getUniqueColorCount() + " shades";
-            context.text(this.font, dims, cx + 5, iy + 16, 0xFFCCCCCC);
+                    + " · " + ArtMapCache.INSTANCE.getUniqueColorCount() + "sh";
+            long estMs = this.estimateSinglePaintingMillis(cfg);
+            if (estMs > 0L) {
+                dims += " · ~" + EtaPredictor.formatEtaShort(estMs);
+            }
+            context.text(this.font, this.trimToWidth(dims, CENTER_W - 10), cx + 5, iy + 16, 0xFFCCCCCC);
             if (cfg.autoTitleEnabled) {
                 String sampleName = ArtMapCache.INSTANCE.getSelectedImageName();
                 String titlePreview = ArtTitleFormatter.buildTitle(sampleName, cfg.autoTitleCustomWord, null);
                 context.text(this.font, this.trimToWidth("Title: §a" + titlePreview, CENTER_W - 10), cx + 5, iy + 27, 0xFF88FFAA);
             } else {
-                context.text(this.font, mode.category.label + " · cached", cx + 5, iy + 27, 0xFFAAAAAA);
+                String badge = PaletteFilterHelper.shortBadge(
+                        cfg.materialFilterMode,
+                        cfg.disabledMaterialIds,
+                        cfg.allowedMaterialIds,
+                        cfg.allowCoalShading,
+                        cfg.allowFeatherShading
+                );
+                String line3 = "Palette".equals(badge)
+                        ? mode.category.label + " · cached"
+                        : mode.category.label + " · " + badge;
+                context.text(this.font, this.trimToWidth(line3, CENTER_W - 10), cx + 5, iy + 27, 0xFFAAAAAA);
             }
         } else {
             context.centeredText(this.font, "No image selected", cx + CENTER_W / 2, iy + 10, 0xFFBBBBBB);
@@ -1203,9 +1434,96 @@ public class DrawScreen extends ScaledPanelScreen {
         context.text(this.font, this.trimToWidth(summary, CENTER_W), cx + 1, gy + MAT_GRID_H + 4, 0xFFBBBBBB);
     }
 
-    private int getBatchFolderImageCount(AutoPaletteConfig cfg) {
+    private void refreshBatchImagesCache() {
+        AutoPaletteConfig cfg = AutoPaletteConfig.get();
         Path folder = ImageFileHelper.resolveSafeSubfolder(AutoPaletteConfig.getImagesDir(), cfg.batchFolderRelative);
-        return ImageFileHelper.listImagesInFolder(folder).size();
+        this.cachedBatchImages.clear();
+        this.cachedBatchImages.addAll(ImageFileHelper.listImagesInFolder(folder));
+        int clamped = BatchAutomationManager.clampBatchStartIndex(cfg.batchStartIndex, this.cachedBatchImages.size());
+        if (clamped != cfg.batchStartIndex) {
+            cfg.batchStartIndex = clamped;
+        }
+    }
+
+    private void stepBatchStartIndex(int delta) {
+        AutoPaletteConfig cfg = AutoPaletteConfig.get();
+        int count = this.cachedBatchImages.size();
+        if (count <= 0) {
+            return;
+        }
+        int next = BatchAutomationManager.clampBatchStartIndex(cfg.batchStartIndex + delta, count);
+        cfg.batchCustomSelectionActive = false;
+        cfg.batchSelectedFiles.clear();
+        cfg.batchStartIndex = next;
+        cfg.save();
+        ArtMapCache.INSTANCE.setNotice(
+                "Batch start #" + (next + 1) + "/" + count + ": " + this.cachedBatchImages.get(next).getFileName(),
+                0xFF66FF88
+        );
+        this.updateAllLabels();
+        this.updateVisibility();
+    }
+
+    private boolean isViewingBoundBatchFolder(AutoPaletteConfig cfg) {
+        if (this.currentFolder == null) {
+            return false;
+        }
+        Path bound = ImageFileHelper.resolveSafeSubfolder(AutoPaletteConfig.getImagesDir(), cfg.batchFolderRelative);
+        return this.currentFolder.toAbsolutePath().normalize().equals(bound.toAbsolutePath().normalize());
+    }
+
+    private Set<String> getEffectiveSelectedBatchNames(AutoPaletteConfig cfg) {
+        return BatchQueueHelper.computeEffectiveSelectedNames(
+                this.cachedBatchImages,
+                cfg.batchCustomSelectionActive,
+                cfg.batchSelectedFiles,
+                cfg.batchStartIndex
+        );
+    }
+
+    private void toggleBatchFile(AutoPaletteConfig cfg, Path file) {
+        if (file == null || file.getFileName() == null) {
+            return;
+        }
+        String name = file.getFileName().toString();
+        List<String> updated = BatchQueueHelper.toggleFileSelection(
+                this.cachedBatchImages,
+                cfg.batchCustomSelectionActive,
+                cfg.batchSelectedFiles,
+                cfg.batchStartIndex,
+                name
+        );
+        if (updated.size() == this.cachedBatchImages.size() && !this.cachedBatchImages.isEmpty()) {
+            cfg.batchCustomSelectionActive = false;
+            cfg.batchSelectedFiles.clear();
+            cfg.batchStartIndex = 0;
+        } else {
+            cfg.batchCustomSelectionActive = true;
+            cfg.batchSelectedFiles = updated;
+        }
+        cfg.save();
+        boolean nowIn = updated.stream().anyMatch(s -> s.equalsIgnoreCase(name));
+        ArtMapCache.INSTANCE.setNotice(
+                (nowIn ? "Included: " : "Skipped: ") + name + " (" + updated.size() + "/" + this.cachedBatchImages.size() + ")",
+                nowIn ? 0xFF66FF88 : 0xFFFFCC66
+        );
+        this.updateAllLabels();
+        this.updateVisibility();
+    }
+
+    private long estimateSinglePaintingMillis(AutoPaletteConfig cfg) {
+        int res = ArtMapCache.CANVAS_SIZES[cfg.canvasSizeIndex];
+        int shades = Math.max(1, ArtMapCache.INSTANCE.getUniqueColorCount());
+        return EtaPredictor.estimateStaticPaintingMillis(
+                res, shades, cfg.speedMode, cfg.drawDelayTicks, cfg.turboClicksPerTick, cfg.turboFlowLines
+        );
+    }
+
+    private long estimateBatchTotalMillis(AutoPaletteConfig cfg, int count) {
+        if (count <= 0) {
+            return -1L;
+        }
+        return EtaPredictor.estimateBatchRemainingMillis(0L, count, List.of(), this.estimateSinglePaintingMillis(cfg), 8_000L);
     }
 
     private int getBoundContainerRowCount(AutoPaletteConfig cfg) {
@@ -1287,13 +1605,28 @@ public class DrawScreen extends ScaledPanelScreen {
             }
         }
 
-        // Batch folder summary line
-        int count = this.getBatchFolderImageCount(cfg);
+        // Batch start file / custom pick summary line
+        int count = this.cachedBatchImages.size();
         String rel = cfg.batchFolderRelative == null || cfg.batchFolderRelative.isBlank()
                 ? "images/"
                 : "images/" + cfg.batchFolderRelative;
-        String idxPart = count > 0 ? " · #" + (Math.min(cfg.batchStartIndex, count - 1) + 1) : "";
-        String folderLine = "§7Folder: §f" + rel + " §8(" + count + idxPart + ")";
+        String folderLine;
+        if (cfg.batchCustomSelectionActive) {
+            Set<String> sel = this.getEffectiveSelectedBatchNames(cfg);
+            if (sel.isEmpty()) {
+                folderLine = "§cNo artmaps selected §8(" + rel + ")";
+            } else {
+                String firstName = sel.iterator().next();
+                folderLine = "§7Picked §a" + sel.size() + "/" + count + "§7: §f" + firstName
+                        + (sel.size() > 1 ? " §8+" + (sel.size() - 1) : "");
+            }
+        } else if (count > 0) {
+            int startIdx = BatchAutomationManager.clampBatchStartIndex(cfg.batchStartIndex, count);
+            String startFileName = this.cachedBatchImages.get(startIdx).getFileName().toString();
+            folderLine = "§7Start §a#" + (startIdx + 1) + "§7: §f" + startFileName + " §8(" + rel + ")";
+        } else {
+            folderLine = "§7Folder: §f" + rel + " §8(0 images)";
+        }
         context.text(this.font, this.trimToWidth(folderLine, CENTER_W - 4), cx + 2, 188, 0xFFDDDDDD);
     }
 
@@ -1364,6 +1697,12 @@ public class DrawScreen extends ScaledPanelScreen {
         String status = batchActive
                 ? BatchAutomationManager.INSTANCE.getStatusText()
                 : AutoPainter.INSTANCE.getStatusText();
+        if (AutoPainter.INSTANCE.isActive()) {
+            long etaMs = AutoPainter.INSTANCE.getEstimatedRemainingMillis();
+            if (etaMs >= 0L) {
+                status = status + " · ~" + EtaPredictor.formatEtaShort(etaMs);
+            }
+        }
         context.text(this.font, this.trimToWidth(status, RIGHT_W), RIGHT_X, 173, 0xFFF5F5F5);
 
         int barX = RIGHT_X;
@@ -1418,27 +1757,50 @@ public class DrawScreen extends ScaledPanelScreen {
             }
         }
 
-        // Directory browser click handling
-        if (button == InputConstants.MOUSE_BUTTON_LEFT && mouseX >= LEFT_X && mouseX <= LEFT_X + LEFT_W - 5 && mouseY >= LIST_Y && mouseY <= LIST_Y + LIST_H) {
+        // Directory browser click handling (supports inline batch checkboxes & right-click toggle in Auto tab)
+        if ((button == InputConstants.MOUSE_BUTTON_LEFT || button == InputConstants.MOUSE_BUTTON_RIGHT)
+                && mouseX >= LEFT_X && mouseX <= LEFT_X + LEFT_W - 5 && mouseY >= LIST_Y && mouseY <= LIST_Y + LIST_H) {
             int rowH = this.getRowHeight();
             int row = (int) ((mouseY - (LIST_Y + 1)) / rowH);
             int entryIdx = ArtMapCache.INSTANCE.getFileScrollOffset() + row;
             if (row >= 0 && entryIdx >= 0 && entryIdx < this.directoryEntries.size()) {
                 Path target = this.directoryEntries.get(entryIdx);
                 if (this.isParentMarker(entryIdx) || Files.isDirectory(target)) {
-                    String rel = ImageFileHelper.toRelativeString(AutoPaletteConfig.getImagesDir(), target);
-                    this.navigateToSubfolder(rel);
+                    if (button == InputConstants.MOUSE_BUTTON_LEFT) {
+                        String rel = ImageFileHelper.toRelativeString(AutoPaletteConfig.getImagesDir(), target);
+                        this.navigateToSubfolder(rel);
+                        return true;
+                    }
                 } else {
-                    ArtMapCache.INSTANCE.selectImage(target);
-                    this.updateAllLabels();
-                    this.updateVisibility();
+                    boolean inBoundAuto = cfg.activeTab == 2 && this.isViewingBoundBatchFolder(cfg);
+                    if (inBoundAuto && (button == InputConstants.MOUSE_BUTTON_RIGHT || mouseX >= LEFT_X + LEFT_W - 20)) {
+                        this.toggleBatchFile(cfg, target);
+                        return true;
+                    }
+                    if (button == InputConstants.MOUSE_BUTTON_LEFT) {
+                        ArtMapCache.INSTANCE.selectImage(target);
+                        if (inBoundAuto && !cfg.batchCustomSelectionActive && !this.cachedBatchImages.isEmpty()) {
+                            Path norm = target.toAbsolutePath().normalize();
+                            for (int i = 0; i < this.cachedBatchImages.size(); i++) {
+                                if (this.cachedBatchImages.get(i).equals(norm)) {
+                                    cfg.batchStartIndex = i;
+                                    cfg.save();
+                                    ArtMapCache.INSTANCE.setNotice("Batch start set to #" + (i + 1) + ": " + target.getFileName(), 0xFF66FF88);
+                                    break;
+                                }
+                            }
+                        }
+                        this.updateAllLabels();
+                        this.updateVisibility();
+                        return true;
+                    }
                 }
-                return true;
             }
         }
 
-        // Materials grid click -> toggle single-item gold focus highlight
-        if (button == InputConstants.MOUSE_BUTTON_LEFT && cfg.activeTab == 1 && !this.showDitherPicker) {
+        // Materials grid click -> L-click: single-item gold focus highlight, R-click: quick-disable dye or coal/feather shading
+        if ((button == InputConstants.MOUSE_BUTTON_LEFT || button == InputConstants.MOUSE_BUTTON_RIGHT)
+                && cfg.activeTab == 1 && !this.showDitherPicker) {
             int cx = CENTER_X;
             int gy = MAT_GRID_Y;
             if (mouseX >= cx && mouseX < cx + CENTER_W - 6 && mouseY >= gy && mouseY < gy + MAT_GRID_H) {
@@ -1454,6 +1816,33 @@ public class DrawScreen extends ScaledPanelScreen {
                     if (mouseX >= cellX && mouseX < cellX + MAT_CELL_W && mouseY >= cellY && mouseY < cellY + MAT_CELL_H) {
                         ArtMapCache.MaterialEntry entry = this.displayedMaterials.get(idx);
                         if (entry.itemId != null && !entry.itemId.isEmpty()) {
+                            if (button == InputConstants.MOUSE_BUTTON_RIGHT) {
+                                if ("minecraft:coal".equals(entry.itemId)) {
+                                    cfg.allowCoalShading = false;
+                                    cfg.save();
+                                    ArtMapCache.INSTANCE.reprocessCurrentImage();
+                                    ArtMapCache.INSTANCE.setNotice("Disabled Coal shading!", 0xFFFFAA55);
+                                } else if ("minecraft:feather".equals(entry.itemId)) {
+                                    cfg.allowFeatherShading = false;
+                                    cfg.save();
+                                    ArtMapCache.INSTANCE.reprocessCurrentImage();
+                                    ArtMapCache.INSTANCE.setNotice("Disabled Feather shading!", 0xFFFFAA55);
+                                } else {
+                                    if (PaletteFilterHelper.MODE_ALLOW_ONLY.equals(cfg.materialFilterMode)) {
+                                        cfg.allowedMaterialIds.remove(entry.itemId);
+                                    } else {
+                                        cfg.materialFilterMode = PaletteFilterHelper.MODE_EXCLUDE;
+                                        cfg.disabledMaterialIds.add(entry.itemId);
+                                    }
+                                    cfg.save();
+                                    ArtMapCache.INSTANCE.reprocessCurrentImage();
+                                    ArtMapCache.INSTANCE.setNotice("Disabled: " + entry.name, 0xFFFFAA55);
+                                }
+                                ArtMapCache.INSTANCE.setMaterialScrollOffset(0);
+                                this.updateAllLabels();
+                                this.updateVisibility();
+                                return true;
+                            }
                             MaterialHighlighter.setFocusItem(entry.itemId);
                             if (MaterialHighlighter.isFocusedItem(entry.itemId)) {
                                 ArtMapCache.INSTANCE.setNotice("Focusing: " + entry.name + " (gold border)", 0xFFFFDD33);
@@ -1537,6 +1926,10 @@ public class DrawScreen extends ScaledPanelScreen {
             if (mouseX >= CENTER_X && mouseX <= CENTER_X + CENTER_W && mouseY >= AUTO_BOX_Y && mouseY <= AUTO_BOX_Y + AUTO_BOX_H) {
                 int maxScroll = Math.max(0, this.getBoundContainerRowCount(cfg) - AUTO_VISIBLE_ROWS);
                 this.autoContainerScroll = Math.max(0, Math.min(maxScroll, this.autoContainerScroll + (verticalAmount > 0 ? -1 : 1)));
+                return true;
+            }
+            if (mouseX >= CENTER_X + 70 && mouseX <= CENTER_X + 138 && mouseY >= 167 && mouseY <= 185) {
+                this.stepBatchStartIndex(verticalAmount > 0 ? -1 : 1);
                 return true;
             }
         }
