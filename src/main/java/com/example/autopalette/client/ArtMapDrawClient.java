@@ -36,19 +36,19 @@ public class ArtMapDrawClient implements ClientModInitializer {
         KeyMapping.Category category = KeyMapping.Category.register(Identifier.fromNamespaceAndPath("autopalette", "keybindings"));
         openGuiKey = KeyMappingHelper.registerKeyMapping(new KeyMapping(
                 "key.autopalette.open",
-                InputConstants.Type.KEYBOARD,
+                InputConstants.Type.KEYSYM,
                 InputConstants.KEY_H,
                 category
         ));
         pauseKey = KeyMappingHelper.registerKeyMapping(new KeyMapping(
                 "key.autopalette.pause",
-                InputConstants.Type.KEYBOARD,
+                InputConstants.Type.KEYSYM,
                 InputConstants.KEY_J,
                 category
         ));
         stopKey = KeyMappingHelper.registerKeyMapping(new KeyMapping(
                 "key.autopalette.stop",
-                InputConstants.Type.KEYBOARD,
+                InputConstants.Type.KEYSYM,
                 InputConstants.KEY_K,
                 category
         ));
