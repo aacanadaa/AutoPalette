@@ -27,7 +27,7 @@ import javax.imageio.ImageIO;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.renderer.texture.DynamicTexture;
 import net.minecraft.core.registries.BuiltInRegistries;
-import net.minecraft.resources.Identifier;
+import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.item.ItemStack;
 
 /**
@@ -52,8 +52,8 @@ public final class ArtMapCache {
             "Turbo-Optimized"
     };
 
-    private static final Identifier MAPPED_TEX_ID = Identifier.fromNamespaceAndPath("autopalette", "preview_mapped");
-    private static final Identifier ORIGINAL_TEX_ID = Identifier.fromNamespaceAndPath("autopalette", "preview_original");
+    private static final ResourceLocation MAPPED_TEX_ID = ResourceLocation.fromNamespaceAndPath("autopalette", "preview_mapped");
+    private static final ResourceLocation ORIGINAL_TEX_ID = ResourceLocation.fromNamespaceAndPath("autopalette", "preview_original");
 
     private static final Path META_FILE = AutoPaletteConfig.getCacheDir().resolve("active_artmap.json");
     private static final Path GRID_FILE = AutoPaletteConfig.getCacheDir().resolve("active_grid.bin");
@@ -540,7 +540,7 @@ public final class ArtMapCache {
      * Returns the GPU texture ID for the mapped preview (lazily uploading/updating as needed).
      * Textures persist across screen open/close!
      */
-    public Identifier getMappedTextureId() {
+    public ResourceLocation getMappedTextureId() {
         if (this.mappedPreviewImage == null) {
             return null;
         }
@@ -551,7 +551,7 @@ public final class ArtMapCache {
         return MAPPED_TEX_ID;
     }
 
-    public Identifier getOriginalTextureId() {
+    public ResourceLocation getOriginalTextureId() {
         if (this.originalPreviewImage == null) {
             return null;
         }
@@ -562,7 +562,7 @@ public final class ArtMapCache {
         return ORIGINAL_TEX_ID;
     }
 
-    private static DynamicTexture uploadBufferedImage(BufferedImage img, DynamicTexture oldTex, Identifier texId, String label) {
+    private static DynamicTexture uploadBufferedImage(BufferedImage img, DynamicTexture oldTex, ResourceLocation texId, String label) {
         NativeImage ni = new NativeImage(img.getWidth(), img.getHeight(), false);
         for (int y = 0; y < img.getHeight(); y++) {
             for (int x = 0; x < img.getWidth(); x++) {

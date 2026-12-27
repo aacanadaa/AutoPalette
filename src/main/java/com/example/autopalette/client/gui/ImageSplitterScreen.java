@@ -11,19 +11,19 @@ import java.nio.file.Path;
 import java.util.List;
 import javax.imageio.ImageIO;
 import net.minecraft.client.Minecraft;
-import net.minecraft.client.gui.GuiGraphicsExtractor;
+import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.components.Button;
 import net.minecraft.client.gui.components.EditBox;
 import net.minecraft.client.renderer.RenderPipelines;
 import net.minecraft.client.renderer.texture.DynamicTexture;
 import net.minecraft.network.chat.Component;
-import net.minecraft.resources.Identifier;
+import net.minecraft.resources.ResourceLocation;
 
 public class ImageSplitterScreen extends ScaledPanelScreen {
     private static final int PANEL_W = 440;
     private static final int PANEL_H = 248;
     private static final int[] TILE_SIZE_OPTIONS = {0, 128, 64, 32}; // 0 = Full Original
-    private static final Identifier PREVIEW_TEX_ID = Identifier.fromNamespaceAndPath("autopalette", "splitter_preview");
+    private static final ResourceLocation PREVIEW_TEX_ID = ResourceLocation.fromNamespaceAndPath("autopalette", "splitter_preview");
 
     private final DrawScreen parent;
 
@@ -105,7 +105,7 @@ public class ImageSplitterScreen extends ScaledPanelScreen {
 
         // Columns & rows controls (1..MAX_GRID_DIM, direct numeric entry + Shift-click ±5 + scroll)
         this.addRenderableWidget(Button.builder(Component.literal("-"), b ->
-                this.adjustGrid(-(Minecraft.getInstance().hasShiftDown() ? 5 : 1), 0))
+                this.adjustGrid(-(hasShiftDown() ? 5 : 1), 0))
                 .bounds(36, 62, 16, 18).build());
 
         this.colsBox = new EditBox(this.font, 53, 62, 28, 18, Component.literal("Columns"));
@@ -124,11 +124,11 @@ public class ImageSplitterScreen extends ScaledPanelScreen {
         this.addRenderableWidget(this.colsBox);
 
         this.addRenderableWidget(Button.builder(Component.literal("+"), b ->
-                this.adjustGrid(Minecraft.getInstance().hasShiftDown() ? 5 : 1, 0))
+                this.adjustGrid(hasShiftDown() ? 5 : 1, 0))
                 .bounds(82, 62, 16, 18).build());
 
         this.addRenderableWidget(Button.builder(Component.literal("-"), b ->
-                this.adjustGrid(0, -(Minecraft.getInstance().hasShiftDown() ? 5 : 1)))
+                this.adjustGrid(0, -(hasShiftDown() ? 5 : 1)))
                 .bounds(134, 62, 16, 18).build());
 
         this.rowsBox = new EditBox(this.font, 151, 62, 28, 18, Component.literal("Rows"));
@@ -147,7 +147,7 @@ public class ImageSplitterScreen extends ScaledPanelScreen {
         this.addRenderableWidget(this.rowsBox);
 
         this.addRenderableWidget(Button.builder(Component.literal("+"), b ->
-                this.adjustGrid(0, Minecraft.getInstance().hasShiftDown() ? 5 : 1))
+                this.adjustGrid(0, hasShiftDown() ? 5 : 1))
                 .bounds(180, 62, 16, 18).build());
 
         // Preset buttons
@@ -408,14 +408,14 @@ public class ImageSplitterScreen extends ScaledPanelScreen {
                     ArtMapCache.INSTANCE.setFileScrollOffset(0);
                     ArtMapCache.INSTANCE.setNotice("Split " + result.tiles().size() + " tiles -> images/" + relFolder, 0xFF66FF88);
                     if (mc.player != null) {
-                        mc.player.sendSystemMessage(Component.literal(
+                        mc.player.displayClientMessage(Component.literal(
                                 "§aSplit into " + result.tiles().size() + " tiles in config/autopalette/images/" + relFolder + "/"
-                        ));
+                        ), false);
                     }
                     if (this.parent != null) {
                         this.parent.navigateToSubfolder(relFolder);
                     }
-                    if (mc.gui.screen() == this) {
+                    if (mc.screen == this) {
                         this.onClose();
                     }
                 });
@@ -434,30 +434,30 @@ public class ImageSplitterScreen extends ScaledPanelScreen {
     }
 
     @Override
-    protected void extractPanel(GuiGraphicsExtractor context, int mouseX, int mouseY, float delta) {
+    protected void extractPanel(GuiGraphics context, int mouseX, int mouseY, float delta) {
         context.fill(0, 0, PANEL_W, PANEL_H, 0x70101012);
-        context.outline(0, 0, PANEL_W, PANEL_H, 0x55FFFFFF);
+        drawOutline(context, 0, 0, PANEL_W, PANEL_H, 0x55FFFFFF);
         context.fill(0, 0, PANEL_W, 20, 0x66000000);
-        context.centeredText(this.font, this.title, PANEL_W / 2, 6, 0xFFFFFFFF);
+        context.drawCenteredString(this.font, this.title, PANEL_W / 2, 6, 0xFFFFFFFF);
 
         String srcLine = this.sourcePath != null
                 ? this.sourcePath.getFileName().toString() + " (" + this.sourceImage.getWidth() + "x" + this.sourceImage.getHeight() + ")"
                 : "No source selected (original stays put)";
-        context.text(this.font, this.trimToWidth(srcLine, 196), 10, 48, this.sourcePath != null ? 0xFF88FFAA : 0xFFCCCCCC);
+        context.drawString(this.font, this.trimToWidth(srcLine, 196), 10, 48, this.sourcePath != null ? 0xFF88FFAA : 0xFFCCCCCC);
 
-        context.text(this.font, "Cols:", 10, 67, 0xFFDDDDDD);
-        context.text(this.font, "Rows:", 104, 67, 0xFFDDDDDD);
+        context.drawString(this.font, "Cols:", 10, 67, 0xFFDDDDDD);
+        context.drawString(this.font, "Rows:", 104, 67, 0xFFDDDDDD);
 
-        context.text(this.font, this.trimToWidth(this.fitMode.description, 196), 10, 129, 0xFFBBBBBB);
-        context.text(this.font, "Subfolder in images/:", 10, 164, 0xFFCCCCCC);
-        context.text(this.font, this.trimToWidth(this.statusMessage, 196), 10, 200, this.statusColor);
+        context.drawString(this.font, this.trimToWidth(this.fitMode.description, 196), 10, 129, 0xFFBBBBBB);
+        context.drawString(this.font, "Subfolder in images/:", 10, 164, 0xFFCCCCCC);
+        context.drawString(this.font, this.trimToWidth(this.statusMessage, 196), 10, 200, this.statusColor);
 
         int boxX = 218;
         int boxY = 26;
         int boxW = 212;
         int boxH = 166;
         context.fill(boxX, boxY, boxX + boxW, boxY + boxH, 0x52000000);
-        context.outline(boxX, boxY, boxW, boxH, 0x38FFFFFF);
+        drawOutline(context, boxX, boxY, boxW, boxH, 0x38FFFFFF);
 
         if (this.hasPreview && this.previewDrawW > 0 && this.previewDrawH > 0 && this.previewTexW > 0 && this.previewTexH > 0) {
             int ox = boxX + (boxW - this.previewDrawW) / 2;
@@ -485,24 +485,24 @@ public class ImageSplitterScreen extends ScaledPanelScreen {
                 int ly = oy + (int) Math.round(r * cellH);
                 context.fill(ox, ly, ox + this.previewDrawW, ly + 1, lineColorR);
             }
-            context.outline(ox - 1, oy - 1, this.previewDrawW + 2, this.previewDrawH + 2, 0xFF00FFFF);
+            drawOutline(context, ox - 1, oy - 1, this.previewDrawW + 2, this.previewDrawH + 2, 0xFF00FFFF);
             if (cellW >= 26 && cellH >= 14) {
                 for (int r = 0; r < this.rows; r++) {
                     for (int c = 0; c < this.cols; c++) {
                         int cx = ox + (int) Math.round((c + 0.5) * cellW);
                         int cy = oy + (int) Math.round((r + 0.5) * cellH) - 4;
-                        context.centeredText(this.font, (r + 1) + "," + (c + 1), cx, cy, 0xDDFFFFFF);
+                        context.drawCenteredString(this.font, (r + 1) + "," + (c + 1), cx, cy, 0xDDFFFFFF);
                     }
                 }
             }
         } else {
-            context.centeredText(this.font, "Grid Preview", boxX + boxW / 2, boxY + boxH / 2 - 4, 0xFF667080);
+            context.drawCenteredString(this.font, "Grid Preview", boxX + boxW / 2, boxY + boxH / 2 - 4, 0xFF667080);
         }
 
         String folderPreview = this.folderBox != null && !this.folderBox.getValue().isBlank()
                 ? ImageSplitter.sanitizeFolderName(this.folderBox.getValue(), "split_" + this.cols + "x" + this.rows)
                 : "split_" + this.cols + "x" + this.rows;
-        context.centeredText(
+        context.drawCenteredString(
                 this.font,
                 this.trimToWidth("-> images/" + folderPreview + "/ (" + (this.cols * this.rows) + " tiles)", boxW),
                 boxX + boxW / 2,
@@ -514,7 +514,7 @@ public class ImageSplitterScreen extends ScaledPanelScreen {
     }
 
     @Override
-    protected void extractScreenOverlays(GuiGraphicsExtractor context, int screenMouseX, int screenMouseY) {
+    protected void extractScreenOverlays(GuiGraphics context, int screenMouseX, int screenMouseY) {
         int lx = this.toLocalMouseX(screenMouseX);
         int ly = this.toLocalMouseY(screenMouseY);
         if (lx >= 10 && lx <= 200 && ly >= 62 && ly <= 80) {
@@ -529,7 +529,7 @@ public class ImageSplitterScreen extends ScaledPanelScreen {
     @Override
     protected boolean onPanelMouseScrolled(double mouseX, double mouseY, double horizontalAmount, double verticalAmount) {
         if (mouseY >= 62 && mouseY <= 80) {
-            int step = Minecraft.getInstance().hasShiftDown() ? 5 : 1;
+            int step = hasShiftDown() ? 5 : 1;
             int delta = verticalAmount > 0 ? step : -step;
             if (mouseX >= 36 && mouseX <= 98) {
                 this.adjustGrid(delta, 0);
@@ -550,7 +550,7 @@ public class ImageSplitterScreen extends ScaledPanelScreen {
             this.previewTexture = null;
             this.hasPreview = false;
         }
-        Minecraft.getInstance().gui.setScreen(this.parent);
+        Minecraft.getInstance().setScreen(this.parent);
     }
 
     @Override

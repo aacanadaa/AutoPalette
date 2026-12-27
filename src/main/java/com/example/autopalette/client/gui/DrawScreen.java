@@ -23,15 +23,13 @@ import java.util.List;
 import java.util.Set;
 import com.mojang.blaze3d.platform.InputConstants;
 import net.minecraft.client.Minecraft;
-import net.minecraft.client.gui.GuiGraphicsExtractor;
+import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.components.Button;
 import net.minecraft.client.gui.components.EditBox;
-import net.minecraft.client.input.KeyEvent;
-import net.minecraft.client.input.MouseButtonEvent;
 import net.minecraft.client.renderer.RenderPipelines;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.network.chat.Component;
-import net.minecraft.resources.Identifier;
+import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
@@ -303,7 +301,7 @@ public class DrawScreen extends ScaledPanelScreen {
         }).bounds(cx + 58, 122, 52, 18).build());
 
         this.settingsPaletteBtn = this.addRenderableWidget(Button.builder(Component.empty(), b ->
-                Minecraft.getInstance().gui.setScreen(new PaletteFilterScreen(this)))
+                Minecraft.getInstance().setScreen(new PaletteFilterScreen(this)))
                 .bounds(cx + 112, 122, 54, 18).build());
 
         this.delayMinusBtn = this.addRenderableWidget(Button.builder(Component.literal("-"), b -> {
@@ -366,7 +364,7 @@ public class DrawScreen extends ScaledPanelScreen {
         }).bounds(cx, 42, 30, 18).build());
 
         this.matPaletteBtn = this.addRenderableWidget(Button.builder(Component.empty(), b ->
-                Minecraft.getInstance().gui.setScreen(new PaletteFilterScreen(this)))
+                Minecraft.getInstance().setScreen(new PaletteFilterScreen(this)))
                 .bounds(cx + 32, 42, 52, 18).build());
 
         this.matInfBtn = this.addRenderableWidget(Button.builder(Component.empty(), b -> {
@@ -488,7 +486,7 @@ public class DrawScreen extends ScaledPanelScreen {
             cfg.save();
             Path batchFolder = ImageFileHelper.resolveSafeSubfolder(AutoPaletteConfig.getImagesDir(), cfg.batchFolderRelative);
             this.refreshBatchImagesCache();
-            Minecraft.getInstance().gui.setScreen(new BatchSelectionScreen(this, batchFolder, this.cachedBatchImages));
+            Minecraft.getInstance().setScreen(new BatchSelectionScreen(this, batchFolder, this.cachedBatchImages));
         }).bounds(cx, 202, 34, 19).build());
 
         this.startBatchBtn = this.addRenderableWidget(Button.builder(Component.empty(), b -> {
@@ -575,11 +573,11 @@ public class DrawScreen extends ScaledPanelScreen {
         // === Bottom Action Bar ===
         int barY = 232;
         this.addRenderableWidget(Button.builder(Component.literal("Image Splitter"), b ->
-                Minecraft.getInstance().gui.setScreen(new ImageSplitterScreen(this)))
+                Minecraft.getInstance().setScreen(new ImageSplitterScreen(this)))
                 .bounds(8, barY, 96, 18).build());
 
         this.webhookBtn = this.addRenderableWidget(Button.builder(Component.empty(), b ->
-                Minecraft.getInstance().gui.setScreen(new DiscordWebhookScreen(this)))
+                Minecraft.getInstance().setScreen(new DiscordWebhookScreen(this)))
                 .bounds(108, barY, 90, 18).build());
 
         this.globalHighlightBtn = this.addRenderableWidget(Button.builder(Component.empty(), b -> this.toggleGlobalHighlight())
@@ -938,30 +936,30 @@ public class DrawScreen extends ScaledPanelScreen {
     }
 
     @Override
-    protected void extractPanel(GuiGraphicsExtractor context, int mouseX, int mouseY, float delta) {
+    protected void extractPanel(GuiGraphics context, int mouseX, int mouseY, float delta) {
         AutoPaletteConfig cfg = AutoPaletteConfig.get();
 
         context.fill(0, 0, PANEL_W, PANEL_H, 0x70101012);
-        context.outline(0, 0, PANEL_W, PANEL_H, 0x55FFFFFF);
+        drawOutline(context, 0, 0, PANEL_W, PANEL_H, 0x55FFFFFF);
         // Header bar
         context.fill(0, 0, PANEL_W, 19, 0x66000000);
         String titleText = "§f§lAutoPalette §dTurbo";
-        context.text(this.font, titleText, 8, 6, 0xFFFFFFFF);
+        context.drawString(this.font, titleText, 8, 6, 0xFFFFFFFF);
         int infoX = 8 + this.font.width(titleText) + 8;
 
         String plainDonateLabel = "Donate to Saori Ayers on DC:";
         int donateLabelX = 366 - this.font.width(plainDonateLabel);
-        context.text(this.font, "§e" + plainDonateLabel, donateLabelX, 6, 0xFFFFDD55);
+        context.drawString(this.font, "§e" + plainDonateLabel, donateLabelX, 6, 0xFFFFDD55);
 
         int maxHeaderInfoW = donateLabelX - 8 - infoX;
         if (maxHeaderInfoW >= 24) {
             String notice = ArtMapCache.INSTANCE.getLastNotice();
             if (!notice.isEmpty()) {
-                context.text(this.font, this.trimToWidth(notice, maxHeaderInfoW), infoX, 6, ArtMapCache.INSTANCE.getLastNoticeColor());
+                context.drawString(this.font, this.trimToWidth(notice, maxHeaderInfoW), infoX, 6, ArtMapCache.INSTANCE.getLastNoticeColor());
             } else {
                 String rel = ImageFileHelper.toRelativeString(AutoPaletteConfig.getImagesDir(), this.currentFolder);
                 String crumb = rel.isEmpty() ? "images/" : "images/" + rel + "/";
-                context.text(this.font, this.trimToWidth(crumb, maxHeaderInfoW), infoX, 6, 0xFFCCCCCC);
+                context.drawString(this.font, this.trimToWidth(crumb, maxHeaderInfoW), infoX, 6, 0xFFCCCCCC);
             }
         }
 
@@ -988,7 +986,7 @@ public class DrawScreen extends ScaledPanelScreen {
     }
 
     @Override
-    protected void extractScreenOverlays(GuiGraphicsExtractor context, int screenMouseX, int screenMouseY) {
+    protected void extractScreenOverlays(GuiGraphics context, int screenMouseX, int screenMouseY) {
         AutoPaletteConfig cfg = AutoPaletteConfig.get();
         if (this.hoveredMaterial != null && cfg.activeTab == 1 && !this.showDitherPicker) {
             int req = this.hoveredMaterial.requiredCount(cfg.infinitePaint);
@@ -1190,12 +1188,12 @@ public class DrawScreen extends ScaledPanelScreen {
         }
     }
 
-    private void renderDirectoryBrowser(GuiGraphicsExtractor context, int mouseX, int mouseY) {
+    private void renderDirectoryBrowser(GuiGraphics context, int mouseX, int mouseY) {
         AutoPaletteConfig cfg = AutoPaletteConfig.get();
         int lx = LEFT_X;
         int ly = LIST_Y;
         context.fill(lx, ly, lx + LEFT_W, ly + LIST_H, 0x52000000);
-        context.outline(lx, ly, LEFT_W, LIST_H, 0x38FFFFFF);
+        drawOutline(context, lx, ly, LEFT_W, LIST_H, 0x38FFFFFF);
 
         boolean thumbs = cfg.showDirectoryPreviews;
         boolean showBatchCheckboxes = cfg.activeTab == 2 && this.isViewingBoundBatchFolder(cfg);
@@ -1206,8 +1204,8 @@ public class DrawScreen extends ScaledPanelScreen {
         Path selectedPath = ArtMapCache.INSTANCE.getSelectedImagePath();
 
         if (this.directoryEntries.isEmpty()) {
-            context.centeredText(this.font, "No images yet", lx + LEFT_W / 2, ly + LIST_H / 2 - 10, 0xFFAAAAAA);
-            context.centeredText(this.font, "Click Upload", lx + LEFT_W / 2, ly + LIST_H / 2 + 2, 0xFF888888);
+            context.drawCenteredString(this.font, "No images yet", lx + LEFT_W / 2, ly + LIST_H / 2 - 10, 0xFFAAAAAA);
+            context.drawCenteredString(this.font, "Click Upload", lx + LEFT_W / 2, ly + LIST_H / 2 + 2, 0xFF888888);
         } else {
             int maxDraw = Math.min(visible, this.directoryEntries.size() - scroll);
             for (int i = 0; i < maxDraw; i++) {
@@ -1222,19 +1220,19 @@ public class DrawScreen extends ScaledPanelScreen {
                 int bg = isSelected ? 0x5522AA55 : (hovered ? 0x38FFFFFF : (i % 2 == 0 ? 0x18FFFFFF : 0x52000000));
                 context.fill(lx + 1, ry, lx + LEFT_W - 5, ry + rowH, bg);
                 if (isSelected) {
-                    context.outline(lx + 1, ry, LEFT_W - 6, rowH, 0xFF55FF88);
+                    drawOutline(context, lx + 1, ry, LEFT_W - 6, rowH, 0xFF55FF88);
                 }
 
                 if (isParent) {
-                    context.text(this.font, "§e.. (Up folder)", lx + 5, ry + (rowH - 8) / 2, 0xFFFFDD66);
+                    context.drawString(this.font, "§e.. (Up folder)", lx + 5, ry + (rowH - 8) / 2, 0xFFFFDD66);
                 } else if (isDir) {
                     String label = this.trimToWidth(entry.getFileName().toString(), LEFT_W - 36);
-                    context.text(this.font, "§6[D]", lx + 4, ry + (rowH - 8) / 2, 0xFFFFCC55);
-                    context.text(this.font, label, lx + 23, ry + (rowH - 8) / 2, 0xFFFFE6A0);
+                    context.drawString(this.font, "§6[D]", lx + 4, ry + (rowH - 8) / 2, 0xFFFFCC55);
+                    context.drawString(this.font, label, lx + 23, ry + (rowH - 8) / 2, 0xFFFFE6A0);
                 } else {
                     int textX = lx + 5;
                     if (thumbs) {
-                        Identifier thumbId = ThumbnailCache.INSTANCE.getOrRequest(entry);
+                        ResourceLocation thumbId = ThumbnailCache.INSTANCE.getOrRequest(entry);
                         int tx = lx + 3;
                         int ty = ry + 1;
                         if (thumbId != null) {
@@ -1251,16 +1249,16 @@ public class DrawScreen extends ScaledPanelScreen {
                         int cbX = lx + LEFT_W - 18;
                         int cbY = ry + (rowH - 11) / 2;
                         context.fill(cbX, cbY, cbX + 11, cbY + 11, batchIncluded ? 0xCC1E6B38 : 0xAA000000);
-                        context.outline(cbX, cbY, 11, 11, batchIncluded ? 0xFF55FF88 : 0x88FFFFFF);
+                        drawOutline(context, cbX, cbY, 11, 11, batchIncluded ? 0xFF55FF88 : 0x88FFFFFF);
                         if (batchIncluded) {
-                            context.text(this.font, "§a✓", cbX + 2, cbY + 1, 0xFF66FF88);
+                            context.drawString(this.font, "§a✓", cbX + 2, cbY + 1, 0xFF66FF88);
                         }
                         rightEdge = cbX - 3;
                     }
                     int maxLabelW = rightEdge - textX;
                     String label = this.trimToWidth(fileName, maxLabelW);
                     int color = isSelected ? 0xFF88FFAA : (batchIncluded ? 0xFFF0F0F0 : 0xFF888888);
-                    context.text(this.font, label, textX, ry + (rowH - 8) / 2, color);
+                    context.drawString(this.font, label, textX, ry + (rowH - 8) / 2, color);
                 }
             }
         }
@@ -1278,43 +1276,43 @@ public class DrawScreen extends ScaledPanelScreen {
         String footer = showBatchCheckboxes
                 ? "§a✓ " + effectiveSelected.size() + "/" + this.cachedBatchImages.size() + " §7· box/R-click"
                 : this.directoryEntries.size() + " items" + (thumbs ? " · thumbs" : "");
-        context.text(this.font, this.trimToWidth(footer, LEFT_W - 4), lx + 2, ly + LIST_H + 3, 0xFFBBBBBB);
+        context.drawString(this.font, this.trimToWidth(footer, LEFT_W - 4), lx + 2, ly + LIST_H + 3, 0xFFBBBBBB);
     }
 
-    private void renderSettingsInfo(GuiGraphicsExtractor context) {
+    private void renderSettingsInfo(GuiGraphics context) {
         AutoPaletteConfig cfg = AutoPaletteConfig.get();
         int cx = CENTER_X;
         DitherEngine.DitheringMode mode = DitherEngine.DitheringMode.byId(cfg.ditheringModeId);
 
         // Strength readout box
         context.fill(cx + 18, 62, cx + 54, 80, 0x52000000);
-        context.outline(cx + 18, 62, 36, 18, 0x38FFFFFF);
+        drawOutline(context, cx + 18, 62, 36, 18, 0x38FFFFFF);
         String strLabel = mode.supportsStrength ? cfg.ditheringStrengthPercent + "%" : "—";
-        context.centeredText(this.font, strLabel, cx + 36, 67, mode.supportsStrength ? 0xFFFFDD66 : 0xFF888888);
+        context.drawCenteredString(this.font, strLabel, cx + 36, 67, mode.supportsStrength ? 0xFFFFDD66 : 0xFF888888);
 
         // Speed / Delay readout box
         context.fill(cx + 15, 142, cx + 49, 160, 0x52000000);
-        context.outline(cx + 15, 142, 34, 18, 0x38FFFFFF);
-        context.centeredText(this.font, cfg.getSpeedLabel(), cx + 32, 147, cfg.isTurboMode() ? 0xFFEE77FF : 0xFF66FF88);
+        drawOutline(context, cx + 15, 142, 34, 18, 0x38FFFFFF);
+        context.drawCenteredString(this.font, cfg.getSpeedLabel(), cx + 32, 147, cfg.isTurboMode() ? 0xFFEE77FF : 0xFF66FF88);
 
         // Active cached artmap info card
         int iy = 185;
         context.fill(cx, iy, cx + CENTER_W, iy + 39, 0x52000000);
-        context.outline(cx, iy, CENTER_W, 39, 0x38FFFFFF);
+        drawOutline(context, cx, iy, CENTER_W, 39, 0x38FFFFFF);
         if (ArtMapCache.INSTANCE.hasActiveArtMap()) {
             String name = this.trimToWidth(ArtMapCache.INSTANCE.getSelectedImageName(), CENTER_W - 10);
-            context.text(this.font, name, cx + 5, iy + 5, 0xFF88FFAA);
+            context.drawString(this.font, name, cx + 5, iy + 5, 0xFF88FFAA);
             String dims = ArtMapCache.INSTANCE.getCachedSourceWidth() + "x" + ArtMapCache.INSTANCE.getCachedSourceHeight()
                     + " · " + ArtMapCache.INSTANCE.getUniqueColorCount() + "sh";
             long estMs = this.estimateSinglePaintingMillis(cfg);
             if (estMs > 0L) {
                 dims += " · ~" + EtaPredictor.formatEtaShort(estMs);
             }
-            context.text(this.font, this.trimToWidth(dims, CENTER_W - 10), cx + 5, iy + 16, 0xFFCCCCCC);
+            context.drawString(this.font, this.trimToWidth(dims, CENTER_W - 10), cx + 5, iy + 16, 0xFFCCCCCC);
             if (cfg.autoTitleEnabled) {
                 String sampleName = ArtMapCache.INSTANCE.getSelectedImageName();
                 String titlePreview = ArtTitleFormatter.buildTitle(sampleName, cfg.autoTitleCustomWord, null);
-                context.text(this.font, this.trimToWidth("Title: §a" + titlePreview, CENTER_W - 10), cx + 5, iy + 27, 0xFF88FFAA);
+                context.drawString(this.font, this.trimToWidth("Title: §a" + titlePreview, CENTER_W - 10), cx + 5, iy + 27, 0xFF88FFAA);
             } else {
                 String badge = PaletteFilterHelper.shortBadge(
                         cfg.materialFilterMode,
@@ -1326,15 +1324,15 @@ public class DrawScreen extends ScaledPanelScreen {
                 String line3 = "Palette".equals(badge)
                         ? mode.category.label + " · cached"
                         : mode.category.label + " · " + badge;
-                context.text(this.font, this.trimToWidth(line3, CENTER_W - 10), cx + 5, iy + 27, 0xFFAAAAAA);
+                context.drawString(this.font, this.trimToWidth(line3, CENTER_W - 10), cx + 5, iy + 27, 0xFFAAAAAA);
             }
         } else {
-            context.centeredText(this.font, "No image selected", cx + CENTER_W / 2, iy + 10, 0xFFBBBBBB);
-            context.centeredText(this.font, "Pick or click Upload", cx + CENTER_W / 2, iy + 22, 0xFF888888);
+            context.drawCenteredString(this.font, "No image selected", cx + CENTER_W / 2, iy + 10, 0xFFBBBBBB);
+            context.drawCenteredString(this.font, "Pick or click Upload", cx + CENTER_W / 2, iy + 22, 0xFF888888);
         }
     }
 
-    private void renderMaterialsGrid(GuiGraphicsExtractor context, int mouseX, int mouseY) {
+    private void renderMaterialsGrid(GuiGraphics context, int mouseX, int mouseY) {
         this.displayedMaterials.clear();
         this.hoveredMaterial = null;
         AutoPaletteConfig cfg = AutoPaletteConfig.get();
@@ -1358,17 +1356,17 @@ public class DrawScreen extends ScaledPanelScreen {
         int cx = CENTER_X;
         int gy = MAT_GRID_Y;
         context.fill(cx, gy, cx + CENTER_W - 6, gy + MAT_GRID_H, 0x52000000);
-        context.outline(cx, gy, CENTER_W - 6, MAT_GRID_H, 0x38FFFFFF);
+        drawOutline(context, cx, gy, CENTER_W - 6, MAT_GRID_H, 0x38FFFFFF);
 
         if (all.isEmpty()) {
-            context.centeredText(this.font, "No image loaded", cx + (CENTER_W - 6) / 2, gy + 64, 0xFFBBBBBB);
-            context.centeredText(this.font, "Select an image first", cx + (CENTER_W - 6) / 2, gy + 76, 0xFF888888);
+            context.drawCenteredString(this.font, "No image loaded", cx + (CENTER_W - 6) / 2, gy + 64, 0xFFBBBBBB);
+            context.drawCenteredString(this.font, "Select an image first", cx + (CENTER_W - 6) / 2, gy + 76, 0xFF888888);
             return;
         }
         if (this.displayedMaterials.isEmpty()) {
-            context.centeredText(this.font, "§aAll materials ready!", cx + (CENTER_W - 6) / 2, gy + 68, 0xFF66FF88);
+            context.drawCenteredString(this.font, "§aAll materials ready!", cx + (CENTER_W - 6) / 2, gy + 68, 0xFF66FF88);
             String doneSummary = all.size() + " items · all ready!" + (cfg.infinitePaint ? " · 1x" : "");
-            context.text(this.font, this.trimToWidth(doneSummary, CENTER_W), cx + 2, gy + MAT_GRID_H + 4, 0xFF66FF88);
+            context.drawString(this.font, this.trimToWidth(doneSummary, CENTER_W), cx + 2, gy + MAT_GRID_H + 4, 0xFF66FF88);
             return;
         }
 
@@ -1396,23 +1394,23 @@ public class DrawScreen extends ScaledPanelScreen {
             int bg = focused ? 0x666E5610 : (enough ? 0x441E6B38 : (hover ? 0x38FFFFFF : 0x33000000));
             context.fill(cellX, cellY, cellX + MAT_CELL_W, cellY + MAT_CELL_H, bg);
             if (focused) {
-                context.outline(cellX, cellY, MAT_CELL_W, MAT_CELL_H, 0xFFFFDD33);
+                drawOutline(context, cellX, cellY, MAT_CELL_W, MAT_CELL_H, 0xFFFFDD33);
             } else if (highlighted) {
-                context.outline(cellX, cellY, MAT_CELL_W, MAT_CELL_H, 0xFF44CC66);
+                drawOutline(context, cellX, cellY, MAT_CELL_W, MAT_CELL_H, 0xFF44CC66);
             } else if (hover) {
-                context.outline(cellX, cellY, MAT_CELL_W, MAT_CELL_H, 0x66FFFFFF);
+                drawOutline(context, cellX, cellY, MAT_CELL_W, MAT_CELL_H, 0x66FFFFFF);
             }
 
             if (entry.itemId != null && !entry.itemId.isEmpty()) {
-                Item item = BuiltInRegistries.ITEM.getValue(Identifier.parse(entry.itemId));
+                Item item = BuiltInRegistries.ITEM.getValue(ResourceLocation.parse(entry.itemId));
                 if (item != Items.AIR) {
-                    context.item(new ItemStack(item), cellX + 1, cellY + 1);
+                    context.renderItem(new ItemStack(item), cellX + 1, cellY + 1);
                 }
             }
 
             String countStr = formatCompact(have) + "/" + formatCompact(req);
             int textColor = enough ? 0xFF66FF88 : (have > 0 ? 0xFFFFDD55 : 0xFFFF7777);
-            context.text(this.font, countStr, cellX + 19, cellY + 6, textColor);
+            context.drawString(this.font, countStr, cellX + 19, cellY + 6, textColor);
 
             if (hover) {
                 this.hoveredMaterial = entry;
@@ -1431,7 +1429,7 @@ public class DrawScreen extends ScaledPanelScreen {
         }
 
         String summary = all.size() + " items · " + readyCount + " ok" + (cfg.infinitePaint ? " · 1x" : " · click=focus");
-        context.text(this.font, this.trimToWidth(summary, CENTER_W), cx + 1, gy + MAT_GRID_H + 4, 0xFFBBBBBB);
+        context.drawString(this.font, this.trimToWidth(summary, CENTER_W), cx + 1, gy + MAT_GRID_H + 4, 0xFFBBBBBB);
     }
 
     private void refreshBatchImagesCache() {
@@ -1530,7 +1528,7 @@ public class DrawScreen extends ScaledPanelScreen {
         return (cfg.outputContainer != null ? 1 : 0) + cfg.supplyContainers.size();
     }
 
-    private void renderAutoTab(GuiGraphicsExtractor context, int mouseX, int mouseY) {
+    private void renderAutoTab(GuiGraphics context, int mouseX, int mouseY) {
         AutoPaletteConfig cfg = AutoPaletteConfig.get();
         int cx = CENTER_X;
 
@@ -1541,17 +1539,17 @@ public class DrawScreen extends ScaledPanelScreen {
         String titleLine = cfg.autoTitleEnabled
                 ? "§7→ §a" + previewTitle
                 : "§8→ " + previewTitle + " (title off)";
-        context.text(this.font, this.trimToWidth(titleLine, CENTER_W - 4), cx + 2, 82, 0xFFCCCCCC);
+        context.drawString(this.font, this.trimToWidth(titleLine, CENTER_W - 4), cx + 2, 82, 0xFFCCCCCC);
 
         // Bound containers box
         int by = AUTO_BOX_Y;
         context.fill(cx, by, cx + CENTER_W, by + AUTO_BOX_H, 0x52000000);
-        context.outline(cx, by, CENTER_W, AUTO_BOX_H, 0x38FFFFFF);
+        drawOutline(context, cx, by, CENTER_W, AUTO_BOX_H, 0x38FFFFFF);
 
         int totalRows = this.getBoundContainerRowCount(cfg);
         if (totalRows == 0) {
-            context.centeredText(this.font, "No containers bound", cx + CENTER_W / 2, by + 15, 0xFFAAAAAA);
-            context.centeredText(this.font, "Click +Supply or SetOut", cx + CENTER_W / 2, by + 26, 0xFF777777);
+            context.drawCenteredString(this.font, "No containers bound", cx + CENTER_W / 2, by + 15, 0xFFAAAAAA);
+            context.drawCenteredString(this.font, "Click +Supply or SetOut", cx + CENTER_W / 2, by + 26, 0xFF777777);
         } else {
             int maxScroll = Math.max(0, totalRows - AUTO_VISIBLE_ROWS);
             this.autoContainerScroll = Math.max(0, Math.min(maxScroll, this.autoContainerScroll));
@@ -1583,16 +1581,16 @@ public class DrawScreen extends ScaledPanelScreen {
                 // Remove button [x]
                 int rmX = cx + CENTER_W - 18;
                 boolean rmHover = mouseX >= rmX && mouseX <= rmX + 12 && mouseY >= ry && mouseY < ry + AUTO_ROW_H;
-                context.text(this.font, rmHover ? "§c×" : "§7×", rmX + 2, ry + 3, 0xFFFF7777);
+                context.drawString(this.font, rmHover ? "§c×" : "§7×", rmX + 2, ry + 3, 0xFFFF7777);
 
                 int rightReserve = 20 + (distStr.isEmpty() ? 0 : this.font.width(distStr) + 4);
                 if (!distStr.isEmpty()) {
-                    context.text(this.font, distStr, rmX - this.font.width(distStr) - 3, ry + 3, 0xFFFFFFFF);
+                    context.drawString(this.font, distStr, rmX - this.font.width(distStr) - 3, ry + 3, 0xFFFFFFFF);
                 }
 
                 String coords = pos.shortCoords();
                 String text = tag + " §f" + (pos.label == null || pos.label.isBlank() ? "Box" : pos.label) + " §7" + coords;
-                context.text(this.font, this.trimToWidth(text, CENTER_W - rightReserve - 6), cx + 4, ry + 3, 0xFFEAEAEA);
+                context.drawString(this.font, this.trimToWidth(text, CENTER_W - rightReserve - 6), cx + 4, ry + 3, 0xFFEAEAEA);
             }
 
             if (maxScroll > 0) {
@@ -1627,16 +1625,16 @@ public class DrawScreen extends ScaledPanelScreen {
         } else {
             folderLine = "§7Folder: §f" + rel + " §8(0 images)";
         }
-        context.text(this.font, this.trimToWidth(folderLine, CENTER_W - 4), cx + 2, 188, 0xFFDDDDDD);
+        context.drawString(this.font, this.trimToWidth(folderLine, CENTER_W - 4), cx + 2, 188, 0xFFDDDDDD);
     }
 
-    private void renderDitherPickerOverlay(GuiGraphicsExtractor context, int mouseX, int mouseY) {
+    private void renderDitherPickerOverlay(GuiGraphics context, int mouseX, int mouseY) {
         int ox = CENTER_X;
         int oy = DITHER_OVERLAY_Y;
         int ow = CENTER_W;
         int oh = DITHER_OVERLAY_H;
         context.fill(ox - 2, oy - 2, ox + ow + 2, oy + oh + 2, 0xD8121214);
-        context.outline(ox - 2, oy - 2, ow + 4, oh + 4, 0x77FFFFFF);
+        drawOutline(context, ox - 2, oy - 2, ow + 4, oh + 4, 0x77FFFFFF);
 
         DitherEngine.DitheringMode[] modes = DitherEngine.DitheringMode.values();
         String currentId = AutoPaletteConfig.get().ditheringModeId;
@@ -1658,8 +1656,8 @@ public class DrawScreen extends ScaledPanelScreen {
                 case ORDERED -> 0xFFFFDD66;
                 case NOISE -> 0xFFDD99FF;
             };
-            context.text(this.font, this.trimToWidth(m.displayName, ow - 22), ox + 4, ry + 4, selected ? 0xFFFFFFFF : 0xFFEEEEEE);
-            context.text(this.font, m.category.label.substring(0, 1), ox + ow - 13, ry + 4, catColor);
+            context.drawString(this.font, this.trimToWidth(m.displayName, ow - 22), ox + 4, ry + 4, selected ? 0xFFFFFFFF : 0xFFEEEEEE);
+            context.drawString(this.font, m.category.label.substring(0, 1), ox + ow - 13, ry + 4, catColor);
         }
 
         if (maxScroll > 0) {
@@ -1671,26 +1669,26 @@ public class DrawScreen extends ScaledPanelScreen {
         }
     }
 
-    private void renderPreviewAndStatus(GuiGraphicsExtractor context) {
+    private void renderPreviewAndStatus(GuiGraphics context) {
         AutoPaletteConfig cfg = AutoPaletteConfig.get();
         int rx = RIGHT_X + 1;
         int ry = 42;
-        context.outline(rx - 1, ry - 1, 130, 130, 0x55FFFFFF);
-        Identifier texId = cfg.showMappedPreview
+        drawOutline(context, rx - 1, ry - 1, 130, 130, 0x55FFFFFF);
+        ResourceLocation texId = cfg.showMappedPreview
                 ? ArtMapCache.INSTANCE.getMappedTextureId()
                 : ArtMapCache.INSTANCE.getOriginalTextureId();
         if (texId != null) {
             context.blit(RenderPipelines.GUI_TEXTURED, texId, rx, ry, 0.0f, 0.0f, 128, 128, 128, 128);
         } else {
             context.fill(rx, ry, rx + 128, ry + 128, 0x52000000);
-            context.centeredText(this.font, "No Preview", rx + 64, ry + 60, 0xFFAAAAAA);
+            context.drawCenteredString(this.font, "No Preview", rx + 64, ry + 60, 0xFFAAAAAA);
         }
 
         if (AutoPainter.INSTANCE.isActive()) {
             String engine = this.trimToWidth(AutoPainter.INSTANCE.getActiveEngineSummary(), 120);
             int badgeW = Math.min(124, this.font.width(engine) + 6);
             context.fill(rx + 2, ry + 115, rx + 2 + badgeW, ry + 126, 0xAA000000);
-            context.text(this.font, engine, rx + 5, ry + 117, 0xFFEE88FF);
+            context.drawString(this.font, engine, rx + 5, ry + 117, 0xFFEE88FF);
         }
 
         boolean batchActive = BatchAutomationManager.INSTANCE.isActive();
@@ -1703,7 +1701,7 @@ public class DrawScreen extends ScaledPanelScreen {
                 status = status + " · ~" + EtaPredictor.formatEtaShort(etaMs);
             }
         }
-        context.text(this.font, this.trimToWidth(status, RIGHT_W), RIGHT_X, 173, 0xFFF5F5F5);
+        context.drawString(this.font, this.trimToWidth(status, RIGHT_W), RIGHT_X, 173, 0xFFF5F5F5);
 
         int barX = RIGHT_X;
         int barY = 183;
@@ -1718,7 +1716,7 @@ public class DrawScreen extends ScaledPanelScreen {
         }
         int fillW = (barW * Math.max(0, Math.min(100, pct))) / 100;
         context.fill(barX, barY, barX + barW, barY + 5, 0x52000000);
-        context.outline(barX, barY, barW, 5, 0x40FFFFFF);
+        drawOutline(context, barX, barY, barW, 5, 0x40FFFFFF);
         if (fillW > 0) {
             boolean paused = batchActive ? BatchAutomationManager.INSTANCE.isPaused() : AutoPainter.INSTANCE.isPaused();
             int col = paused ? 0xFFFFCC33 : 0xFF44EE66;
@@ -1727,10 +1725,7 @@ public class DrawScreen extends ScaledPanelScreen {
     }
 
     @Override
-    protected boolean onPanelMouseClicked(MouseButtonEvent event, boolean doubleClick) {
-        double mouseX = event.x();
-        double mouseY = event.y();
-        int button = event.button();
+    protected boolean onPanelMouseClicked(double mouseX, double mouseY, int button) {
         AutoPaletteConfig cfg = AutoPaletteConfig.get();
 
         if (this.showDitherPicker && cfg.activeTab == 0 && button == InputConstants.MOUSE_BUTTON_LEFT) {
@@ -1890,7 +1885,7 @@ public class DrawScreen extends ScaledPanelScreen {
             }
         }
 
-        return this.superMouseClickedLocal(event, doubleClick);
+        return this.superMouseClickedLocal(mouseX, mouseY, button);
     }
 
     @Override
@@ -1938,13 +1933,13 @@ public class DrawScreen extends ScaledPanelScreen {
     }
 
     @Override
-    public boolean keyPressed(KeyEvent event) {
-        if (this.showDitherPicker && event.key() == InputConstants.KEY_ESCAPE) {
+    public boolean keyPressed(int keyCode, int scanCode, int modifiers) {
+        if (this.showDitherPicker && keyCode == InputConstants.KEY_ESCAPE) {
             this.showDitherPicker = false;
             this.updateVisibility();
             return true;
         }
-        return super.keyPressed(event);
+        return super.keyPressed(keyCode, scanCode, modifiers);
     }
 
     private void exportMaterials() {

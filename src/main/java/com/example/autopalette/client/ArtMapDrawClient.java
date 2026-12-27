@@ -14,14 +14,15 @@ import com.mojang.blaze3d.platform.InputConstants;
 import net.fabricmc.api.ClientModInitializer;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientLifecycleEvents;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
-import net.fabricmc.fabric.api.client.keymapping.v1.KeyMappingHelper;
+import net.fabricmc.fabric.api.client.keybinding.v1.KeyBindingHelper;
 import net.fabricmc.fabric.api.client.networking.v1.ClientPlayConnectionEvents;
 import net.fabricmc.fabric.api.client.rendering.v1.hud.HudElementRegistry;
 import net.fabricmc.fabric.api.event.player.UseBlockCallback;
 import net.minecraft.client.KeyMapping;
-import net.minecraft.resources.Identifier;
+import net.minecraft.resources.ResourceLocation;
 
 public class ArtMapDrawClient implements ClientModInitializer {
+    private static final String KEY_CATEGORY = "key.category.autopalette.keybindings";
     private static KeyMapping openGuiKey;
     private static KeyMapping pauseKey;
     private static KeyMapping stopKey;
@@ -33,29 +34,28 @@ public class ArtMapDrawClient implements ClientModInitializer {
         AutoPaletteConfig.get();
         MaterialHighlighter.loadFromConfig();
 
-        KeyMapping.Category category = KeyMapping.Category.register(Identifier.fromNamespaceAndPath("autopalette", "keybindings"));
-        openGuiKey = KeyMappingHelper.registerKeyMapping(new KeyMapping(
+        openGuiKey = KeyBindingHelper.registerKeyBinding(new KeyMapping(
                 "key.autopalette.open",
-                InputConstants.Type.KEYBOARD,
+                InputConstants.Type.KEYSYM,
                 InputConstants.KEY_H,
-                category
+                KEY_CATEGORY
         ));
-        pauseKey = KeyMappingHelper.registerKeyMapping(new KeyMapping(
+        pauseKey = KeyBindingHelper.registerKeyBinding(new KeyMapping(
                 "key.autopalette.pause",
-                InputConstants.Type.KEYBOARD,
+                InputConstants.Type.KEYSYM,
                 InputConstants.KEY_J,
-                category
+                KEY_CATEGORY
         ));
-        stopKey = KeyMappingHelper.registerKeyMapping(new KeyMapping(
+        stopKey = KeyBindingHelper.registerKeyBinding(new KeyMapping(
                 "key.autopalette.stop",
-                InputConstants.Type.KEYBOARD,
+                InputConstants.Type.KEYSYM,
                 InputConstants.KEY_K,
-                category
+                KEY_CATEGORY
         ));
 
         UseBlockCallback.EVENT.register(ContainerPicker.INSTANCE::onUseBlock);
         HudElementRegistry.addLast(
-                Identifier.fromNamespaceAndPath("autopalette", "automation_hud"),
+                ResourceLocation.fromNamespaceAndPath("autopalette", "automation_hud"),
                 (context, delta) -> BatchAutomationManager.INSTANCE.renderHud(context, delta)
         );
 
@@ -77,7 +77,7 @@ public class ArtMapDrawClient implements ClientModInitializer {
                     AutoPaletteConfig.get().save();
                 }
                 ArtMapCache.INSTANCE.ensureLoadedFromDisk();
-                client.gui.setScreen(new DrawScreen());
+                client.setScreen(new DrawScreen());
             }
             while (pauseKey.consumeClick()) {
                 if (client.player == null) continue;

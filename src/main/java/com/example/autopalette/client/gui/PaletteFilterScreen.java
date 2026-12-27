@@ -11,14 +11,13 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Set;
 import net.minecraft.client.Minecraft;
-import net.minecraft.client.gui.GuiGraphicsExtractor;
+import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.components.Button;
 import net.minecraft.client.gui.components.EditBox;
 import net.minecraft.client.gui.screens.Screen;
-import net.minecraft.client.input.MouseButtonEvent;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.network.chat.Component;
-import net.minecraft.resources.Identifier;
+import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
@@ -193,7 +192,7 @@ public class PaletteFilterScreen extends ScaledPanelScreen {
         }).bounds(146, 222, 82, 20).build());
 
         this.addRenderableWidget(Button.builder(Component.literal("Cancel"), b ->
-                Minecraft.getInstance().gui.setScreen(this.parent))
+                Minecraft.getInstance().setScreen(this.parent))
                 .bounds(322, 222, 78, 20).build());
 
         this.updateLabels();
@@ -275,16 +274,16 @@ public class PaletteFilterScreen extends ScaledPanelScreen {
                     0xFF66FF88
             );
         }
-        Minecraft.getInstance().gui.setScreen(new DrawScreen());
+        Minecraft.getInstance().setScreen(new DrawScreen());
     }
 
     @Override
-    protected void extractPanel(GuiGraphicsExtractor context, int mouseX, int mouseY, float delta) {
+    protected void extractPanel(GuiGraphics context, int mouseX, int mouseY, float delta) {
         this.hoveredEntry = null;
         context.fill(0, 0, PANEL_W, PANEL_H, 0x70101012);
-        context.outline(0, 0, PANEL_W, PANEL_H, 0x55FFFFFF);
+        drawOutline(context, 0, 0, PANEL_W, PANEL_H, 0x55FFFFFF);
         context.fill(0, 0, PANEL_W, 20, 0x66000000);
-        context.centeredText(this.font, this.title, PANEL_W / 2, 6, 0xFFFFFFFF);
+        context.drawCenteredString(this.font, this.title, PANEL_W / 2, 6, 0xFFFFFFFF);
 
         int enabledCount = this.countEnabledEntries();
         boolean emptyWarn = enabledCount == 0;
@@ -292,10 +291,10 @@ public class PaletteFilterScreen extends ScaledPanelScreen {
         if (emptyWarn) {
             counter += " §e(fallback: All)";
         }
-        context.text(this.font, this.trimToWidth(counter, PANEL_W - 284), 276, 48, 0xFFDDDDDD);
+        context.drawString(this.font, this.trimToWidth(counter, PANEL_W - 284), 276, 48, 0xFFDDDDDD);
 
         context.fill(GRID_X, GRID_Y, GRID_X + GRID_W, GRID_Y + GRID_H, 0x52000000);
-        context.outline(GRID_X, GRID_Y, GRID_W, GRID_H, 0x38FFFFFF);
+        drawOutline(context, GRID_X, GRID_Y, GRID_W, GRID_H, 0x38FFFFFF);
 
         int total = this.filteredEntries.size();
         int totalRows = (total + COLS - 1) / COLS;
@@ -303,7 +302,7 @@ public class PaletteFilterScreen extends ScaledPanelScreen {
         this.scrollRow = Math.max(0, Math.min(maxScroll, this.scrollRow));
 
         if (total == 0) {
-            context.centeredText(this.font, "No matching palette items", GRID_X + GRID_W / 2, GRID_Y + GRID_H / 2 - 4, 0xFFAAAAAA);
+            context.drawCenteredString(this.font, "No matching palette items", GRID_X + GRID_W / 2, GRID_Y + GRID_H / 2 - 4, 0xFFAAAAAA);
         } else {
             int startIdx = this.scrollRow * COLS;
             int endIdx = Math.min(total, startIdx + COLS * VISIBLE_ROWS);
@@ -320,7 +319,7 @@ public class PaletteFilterScreen extends ScaledPanelScreen {
 
                 int bg = enabled ? (hover ? 0x5529B85B : 0x3A1E6B38) : (hover ? 0x55882222 : 0x3A441414);
                 context.fill(cellX, cellY, cellX + CELL_W, cellY + CELL_H, bg);
-                context.outline(cellX, cellY, CELL_W, CELL_H, enabled ? (hover ? 0xFF88FFAA : 0x6644CC66) : (hover ? 0xFFFF7777 : 0x55CC4444));
+                drawOutline(context, cellX, cellY, CELL_W, CELL_H, enabled ? (hover ? 0xFF88FFAA : 0x6644CC66) : (hover ? 0xFFFF7777 : 0x55CC4444));
 
                 // 4px RGB swatch strip
                 int swatchColor = 0xFF000000 | ((entry.r & 0xFF) << 16) | ((entry.g & 0xFF) << 8) | (entry.b & 0xFF);
@@ -328,9 +327,9 @@ public class PaletteFilterScreen extends ScaledPanelScreen {
 
                 // Item icon
                 if (entry.itemId != null && !entry.itemId.isEmpty()) {
-                    Item item = BuiltInRegistries.ITEM.getValue(Identifier.parse(entry.itemId));
+                    Item item = BuiltInRegistries.ITEM.getValue(ResourceLocation.parse(entry.itemId));
                     if (item != Items.AIR) {
-                        context.item(new ItemStack(item), cellX + 7, cellY + 2);
+                        context.renderItem(new ItemStack(item), cellX + 7, cellY + 2);
                     }
                 }
 
@@ -338,13 +337,13 @@ public class PaletteFilterScreen extends ScaledPanelScreen {
                 int cbX = cellX + CELL_W - 14;
                 int cbY = cellY + 4;
                 context.fill(cbX, cbY, cbX + 11, cbY + 11, enabled ? 0xCC1E6B38 : 0xCC661A1A);
-                context.outline(cbX, cbY, 11, 11, enabled ? 0xFF55FF88 : 0xFFFF6666);
-                context.text(this.font, enabled ? "§a✓" : "§c×", cbX + 2, cbY + 1, enabled ? 0xFF66FF88 : 0xFFFF7777);
+                drawOutline(context, cbX, cbY, 11, 11, enabled ? 0xFF55FF88 : 0xFFFF6666);
+                context.drawString(this.font, enabled ? "§a✓" : "§c×", cbX + 2, cbY + 1, enabled ? 0xFF66FF88 : 0xFFFF7777);
 
                 int textX = cellX + 25;
                 int maxW = (cbX - 2) - textX;
                 String name = entry.displayName != null ? entry.displayName : entry.itemId;
-                context.text(this.font, this.trimToWidth(name, maxW), textX, cellY + 6, enabled ? 0xFFF0FFF4 : 0xFF999999);
+                context.drawString(this.font, this.trimToWidth(name, maxW), textX, cellY + 6, enabled ? 0xFFF0FFF4 : 0xFF999999);
 
                 if (hover) {
                     this.hoveredEntry = entry;
@@ -365,7 +364,7 @@ public class PaletteFilterScreen extends ScaledPanelScreen {
     }
 
     @Override
-    protected void extractScreenOverlays(GuiGraphicsExtractor context, int screenMouseX, int screenMouseY) {
+    protected void extractScreenOverlays(GuiGraphics context, int screenMouseX, int screenMouseY) {
         if (this.hoveredEntry == null) {
             return;
         }
@@ -383,10 +382,8 @@ public class PaletteFilterScreen extends ScaledPanelScreen {
     }
 
     @Override
-    protected boolean onPanelMouseClicked(MouseButtonEvent event, boolean doubleClick) {
-        if (event.button() == InputConstants.MOUSE_BUTTON_LEFT) {
-            double mouseX = event.x();
-            double mouseY = event.y();
+    protected boolean onPanelMouseClicked(double mouseX, double mouseY, int button) {
+        if (button == InputConstants.MOUSE_BUTTON_LEFT) {
             if (mouseX >= GRID_X && mouseX <= GRID_X + GRID_W && mouseY >= GRID_Y && mouseY <= GRID_Y + GRID_H) {
                 int total = this.filteredEntries.size();
                 int startIdx = this.scrollRow * COLS;
@@ -404,7 +401,7 @@ public class PaletteFilterScreen extends ScaledPanelScreen {
                 }
             }
         }
-        return this.superMouseClickedLocal(event, doubleClick);
+        return this.superMouseClickedLocal(mouseX, mouseY, button);
     }
 
     @Override
@@ -420,7 +417,7 @@ public class PaletteFilterScreen extends ScaledPanelScreen {
 
     @Override
     public void onClose() {
-        Minecraft.getInstance().gui.setScreen(this.parent);
+        Minecraft.getInstance().setScreen(this.parent);
     }
 
     @Override

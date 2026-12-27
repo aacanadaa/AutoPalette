@@ -1,8 +1,7 @@
 package com.example.autopalette.client.gui;
 
-import net.minecraft.client.gui.GuiGraphicsExtractor;
+import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.screens.Screen;
-import net.minecraft.client.input.MouseButtonEvent;
 import net.minecraft.network.chat.Component;
 
 /**
@@ -24,6 +23,20 @@ public abstract class ScaledPanelScreen extends Screen {
         super(title);
         this.panelWidth = panelWidth;
         this.panelHeight = panelHeight;
+    }
+
+    protected static void drawOutline(GuiGraphics context, int x, int y, int w, int h, int color) {
+        if (w <= 0 || h <= 0) return;
+        context.fill(x, y, x + w, y + 1, color);
+        if (h > 1) {
+            context.fill(x, y + h - 1, x + w, y + h, color);
+        }
+        if (h > 2) {
+            context.fill(x, y + 1, x + 1, y + h - 1, color);
+            if (w > 1) {
+                context.fill(x + w - 1, y + 1, x + w, y + h - 1, color);
+            }
+        }
     }
 
     protected float getPanelScale() {
@@ -63,14 +76,6 @@ public abstract class ScaledPanelScreen extends Screen {
         return (int) Math.floor(this.toLocalY(screenY));
     }
 
-    private MouseButtonEvent toLocalEvent(MouseButtonEvent event) {
-        return new MouseButtonEvent(
-                this.toLocalX(event.x()),
-                this.toLocalY(event.y()),
-                event.buttonInfo()
-        );
-    }
-
     @Override
     protected void init() {
         this.updatePanelTransform();
@@ -80,31 +85,31 @@ public abstract class ScaledPanelScreen extends Screen {
     protected abstract void initPanel();
 
     @Override
-    public void extractBackground(GuiGraphicsExtractor context, int mouseX, int mouseY, float delta) {
+    public void renderBackground(GuiGraphics context, int mouseX, int mouseY, float delta) {
+        // Rendered once in unscaled screen space inside render() before pushMatrix()
+        // so super.render() in extractWidgets() never shrinks the fullscreen backdrop.
+    }
+
+    protected void extractBackdrop(GuiGraphics context, float delta) {
         if (this.minecraft.level == null) {
-            this.extractPanorama(context, delta);
+            this.renderPanorama(context, delta);
         }
-        this.extractBlurredBackground(context);
+        this.renderBlurredBackground(context);
         context.fill(0, 0, this.width, this.height, 0x38000000);
-        this.minecraft.gui.hud.extractDeferredSubtitles();
     }
 
-    protected void extractBackdrop(GuiGraphicsExtractor context) {
-        // Blurred background is already drawn by extractBackground()
-    }
-
-    protected abstract void extractPanel(GuiGraphicsExtractor context, int mouseX, int mouseY, float delta);
+    protected abstract void extractPanel(GuiGraphics context, int mouseX, int mouseY, float delta);
 
     /**
      * Render overlays that must remain in unscaled screen coordinates (e.g. tooltips).
      */
-    protected void extractScreenOverlays(GuiGraphicsExtractor context, int screenMouseX, int screenMouseY) {
+    protected void extractScreenOverlays(GuiGraphics context, int screenMouseX, int screenMouseY) {
     }
 
     @Override
-    public final void extractRenderState(GuiGraphicsExtractor context, int mouseX, int mouseY, float delta) {
+    public final void render(GuiGraphics context, int mouseX, int mouseY, float delta) {
         this.updatePanelTransform();
-        this.extractBackdrop(context);
+        this.extractBackdrop(context, delta);
 
         int localMouseX = this.toLocalMouseX(mouseX);
         int localMouseY = this.toLocalMouseY(mouseY);
@@ -118,28 +123,30 @@ public abstract class ScaledPanelScreen extends Screen {
         this.extractScreenOverlays(context, mouseX, mouseY);
     }
 
-    protected final void extractWidgets(GuiGraphicsExtractor context, int localMouseX, int localMouseY, float delta) {
-        super.extractRenderState(context, localMouseX, localMouseY, delta);
+    protected final void extractWidgets(GuiGraphics context, int localMouseX, int localMouseY, float delta) {
+        super.render(context, localMouseX, localMouseY, delta);
     }
 
     @Override
-    public final boolean mouseClicked(MouseButtonEvent event, boolean doubleClick) {
-        return this.onPanelMouseClicked(this.toLocalEvent(event), doubleClick);
+    public final boolean mouseClicked(double mouseX, double mouseY, int button) {
+        return this.onPanelMouseClicked(this.toLocalX(mouseX), this.toLocalY(mouseY), button);
     }
 
-    protected boolean onPanelMouseClicked(MouseButtonEvent localEvent, boolean doubleClick) {
-        return super.mouseClicked(localEvent, doubleClick);
-    }
-
-    @Override
-    public boolean mouseReleased(MouseButtonEvent event) {
-        return super.mouseReleased(this.toLocalEvent(event));
+    protected boolean onPanelMouseClicked(double localX, double localY, int button) {
+        return super.mouseClicked(localX, localY, button);
     }
 
     @Override
-    public boolean mouseDragged(MouseButtonEvent event, double dragX, double dragY) {
+    public boolean mouseReleased(double mouseX, double mouseY, int button) {
+        return super.mouseReleased(this.toLocalX(mouseX), this.toLocalY(mouseY), button);
+    }
+
+    @Override
+    public boolean mouseDragged(double mouseX, double mouseY, int button, double dragX, double dragY) {
         return super.mouseDragged(
-                this.toLocalEvent(event),
+                this.toLocalX(mouseX),
+                this.toLocalY(mouseY),
+                button,
                 dragX / this.panelScale,
                 dragY / this.panelScale
         );
@@ -159,8 +166,8 @@ public abstract class ScaledPanelScreen extends Screen {
         return super.mouseScrolled(localX, localY, horizontalAmount, verticalAmount);
     }
 
-    protected final boolean superMouseClickedLocal(MouseButtonEvent localEvent, boolean doubleClick) {
-        return super.mouseClicked(localEvent, doubleClick);
+    protected final boolean superMouseClickedLocal(double localX, double localY, int button) {
+        return super.mouseClicked(localX, localY, button);
     }
 
     protected final boolean superMouseScrolledLocal(double localX, double localY, double horizontalAmount, double verticalAmount) {

@@ -3,7 +3,7 @@
 package com.example.autopalette.mixin;
 
 import com.example.autopalette.client.util.MaterialHighlighter;
-import net.minecraft.client.gui.GuiGraphicsExtractor;
+import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.screens.inventory.AbstractContainerScreen;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.world.inventory.Slot;
@@ -15,8 +15,8 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
 @Mixin(AbstractContainerScreen.class)
 public class HandledScreenMixin {
-    @Inject(method = "extractSlot", at = @At("HEAD"))
-    private void autopalette$highlightSlotBack(GuiGraphicsExtractor context, Slot slot, int mouseX, int mouseY, CallbackInfo ci) {
+    @Inject(method = "renderSlot", at = @At("HEAD"))
+    private void autopalette$highlightSlotBack(GuiGraphics context, Slot slot, CallbackInfo ci) {
         if (!MaterialHighlighter.isActive()) return;
         ItemStack stack = slot.getItem();
         if (stack.isEmpty()) return;
@@ -26,14 +26,19 @@ public class HandledScreenMixin {
         context.fill(slot.x, slot.y, slot.x + 16, slot.y + 16, fillColor);
     }
 
-    @Inject(method = "extractSlot", at = @At("TAIL"))
-    private void autopalette$highlightSlotBorder(GuiGraphicsExtractor context, Slot slot, int mouseX, int mouseY, CallbackInfo ci) {
+    @Inject(method = "renderSlot", at = @At("TAIL"))
+    private void autopalette$highlightSlotBorder(GuiGraphics context, Slot slot, CallbackInfo ci) {
         if (!MaterialHighlighter.isActive()) return;
         ItemStack stack = slot.getItem();
         if (stack.isEmpty()) return;
         String itemId = BuiltInRegistries.ITEM.getKey(stack.getItem()).toString();
         if (!MaterialHighlighter.shouldHighlight(itemId)) return;
         int borderColor = MaterialHighlighter.isFocusedItem(itemId) ? 0xFFFFDD33 : 0xFF55FF55;
-        context.outline(slot.x, slot.y, 16, 16, borderColor);
+        int x = slot.x;
+        int y = slot.y;
+        context.fill(x, y, x + 16, y + 1, borderColor);
+        context.fill(x, y + 15, x + 16, y + 16, borderColor);
+        context.fill(x, y + 1, x + 1, y + 15, borderColor);
+        context.fill(x + 15, y + 1, x + 16, y + 15, borderColor);
     }
 }

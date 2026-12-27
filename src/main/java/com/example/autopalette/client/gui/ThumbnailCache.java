@@ -14,7 +14,7 @@ import java.util.concurrent.Executors;
 import javax.imageio.ImageIO;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.renderer.texture.DynamicTexture;
-import net.minecraft.resources.Identifier;
+import net.minecraft.resources.ResourceLocation;
 
 /**
  * Lazy, bounded LRU cache of small 20x20 preview thumbnails for the directory browser.
@@ -52,10 +52,10 @@ public final class ThumbnailCache {
     private int idCounter = 0;
 
     private static final class CachedThumb {
-        final Identifier id;
+        final ResourceLocation id;
         final DynamicTexture texture;
 
-        CachedThumb(Identifier id, DynamicTexture texture) {
+        CachedThumb(ResourceLocation id, DynamicTexture texture) {
             this.id = id;
             this.texture = texture;
         }
@@ -64,7 +64,7 @@ public final class ThumbnailCache {
     private ThumbnailCache() {
     }
 
-    public Identifier getOrRequest(Path imagePath) {
+    public ResourceLocation getOrRequest(Path imagePath) {
         if (imagePath == null) return null;
         String key = buildKey(imagePath);
         synchronized (this.cache) {
@@ -95,7 +95,7 @@ public final class ThumbnailCache {
                     }
                 }
                 Minecraft.getInstance().execute(() -> {
-                    Identifier texId = Identifier.fromNamespaceAndPath("autopalette", "thumb_" + (this.idCounter++));
+                    ResourceLocation texId = ResourceLocation.fromNamespaceAndPath("autopalette", "thumb_" + (this.idCounter++));
                     DynamicTexture tex = new DynamicTexture(() -> "autopalette_thumb", ni);
                     Minecraft.getInstance().getTextureManager().register(texId, tex);
                     synchronized (this.cache) {

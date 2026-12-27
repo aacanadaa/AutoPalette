@@ -36,11 +36,11 @@ import net.minecraft.network.protocol.game.ServerboundInteractPacket;
 import net.minecraft.network.protocol.game.ServerboundMovePlayerPacket;
 import net.minecraft.network.protocol.game.ServerboundPlayerActionPacket;
 import net.minecraft.network.protocol.game.ServerboundSetCarriedItemPacket;
-import net.minecraft.resources.Identifier;
+import net.minecraft.resources.ResourceLocation;
 import net.minecraft.util.Mth;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.entity.decoration.ItemFrame;
-import net.minecraft.world.inventory.ContainerInput;
+import net.minecraft.world.inventory.ClickType;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
@@ -274,7 +274,7 @@ public class AutoPainter {
             this.startTurboClockIfNeeded();
         }
         if (this.client.player != null) {
-            this.client.player.sendSystemMessage(Component.literal(this.paused ? "§eAutoPalette paused." : "§aAutoPalette resumed."));
+            this.client.player.displayClientMessage(Component.literal(this.paused ? "§eAutoPalette paused." : "§aAutoPalette resumed."), false);
         }
     }
 
@@ -403,7 +403,7 @@ public class AutoPainter {
             return;
         }
         if (colors == null || colors.length == 0 || colors[0] == null || colors.length != colors[0].length) {
-            this.client.player.sendSystemMessage(Component.literal("§cNo valid image loaded to draw!"));
+            this.client.player.displayClientMessage(Component.literal("§cNo valid image loaded to draw!"), false);
             CompletionListener cb = this.completionListener;
             this.clearAutomationHooks();
             if (cb != null) cb.onPaintingStopped("No valid image loaded");
@@ -411,7 +411,7 @@ public class AutoPainter {
         }
         int res = colors.length;
         if (res != 32 && res != 64 && res != 128) {
-            this.client.player.sendSystemMessage(Component.literal("§cUnsupported canvas resolution: " + res));
+            this.client.player.displayClientMessage(Component.literal("§cUnsupported canvas resolution: " + res), false);
             CompletionListener cb = this.completionListener;
             this.clearAutomationHooks();
             if (cb != null) cb.onPaintingStopped("Unsupported canvas resolution: " + res);
@@ -420,7 +420,7 @@ public class AutoPainter {
         this.activeCanvas = this.findEaselCanvas();
         if (this.activeCanvas == null) {
             this.statusMessage = "No canvas found";
-            this.client.player.sendSystemMessage(Component.literal("§cCould not find ArtMap canvas! Please sit on the easel."));
+            this.client.player.displayClientMessage(Component.literal("§cCould not find ArtMap canvas! Please sit on the easel."), false);
             CompletionListener cb = this.completionListener;
             this.clearAutomationHooks();
             if (cb != null) cb.onPaintingStopped("No canvas found");
@@ -478,7 +478,7 @@ public class AutoPainter {
         );
         if (initialRemaining == 0) {
             this.statusMessage = "Finished (already matched)";
-            this.client.player.sendSystemMessage(Component.literal("§aDrawing completed! Canvas already matches image."));
+            this.client.player.displayClientMessage(Component.literal("§aDrawing completed! Canvas already matches image."), false);
             CompletionListener cb = this.completionListener;
             String title = this.resolveSaveTitle();
             this.clearAutomationHooks();
@@ -520,9 +520,9 @@ public class AutoPainter {
             this.completedPixelsThisPass = 0;
             this.totalClicksThisPass = 1;
             this.completedClicksThisPass = 0;
-            this.client.player.sendSystemMessage(Component.literal(
+            this.client.player.displayClientMessage(Component.literal(
                     "§d[Turbo] Testing Phase 0 bucket pre-fill (~" + this.activeBucketPlan.estimatedGain + " px gain)..."
-            ));
+            ), false);
         }
 
         long startedNowMs = System.currentTimeMillis();
@@ -547,10 +547,10 @@ public class AutoPainter {
         String savedTag = this.flowClicksSavedThisPass > 0
                 ? " (flow saved " + this.flowClicksSavedThisPass + " clicks)"
                 : "";
-        this.client.player.sendSystemMessage(Component.literal(
+        this.client.player.displayClientMessage(Component.literal(
                 (this.forceSurgicalMode ? "§eStarting surgical repair pass" : "§aStarting ArtMap Auto-Draw")
                         + speedTag + " (" + this.totalPixelsThisPass + " px, " + this.totalClicksThisPass + " clicks" + savedTag + ")..."
-        ));
+        ), false);
     }
 
     private void planAndLoadPass(byte[] liveColors, boolean surgicalRepairMode) {
@@ -635,7 +635,7 @@ public class AutoPainter {
         boolean wasActive = this.active;
         stopPaintingWithReason("Stopped by user");
         if (wasActive && this.client.player != null) {
-            this.client.player.sendSystemMessage(Component.literal("§eAutoPalette stopped."));
+            this.client.player.displayClientMessage(Component.literal("§eAutoPalette stopped."), false);
         }
     }
 
@@ -763,17 +763,17 @@ public class AutoPainter {
             return;
         }
         if (!this.client.player.isAlive()) {
-            this.client.player.sendSystemMessage(Component.literal("§cStopping: Player died."));
+            this.client.player.displayClientMessage(Component.literal("§cStopping: Player died."), false);
             this.stopPaintingWithReason("Player died");
             return;
         }
         if (this.activeCanvas == null || !this.activeCanvas.isAlive()) {
-            this.client.player.sendSystemMessage(Component.literal("§cStopping: ArtMap canvas is no longer available."));
+            this.client.player.displayClientMessage(Component.literal("§cStopping: ArtMap canvas is no longer available."), false);
             this.stopPaintingWithReason("Canvas disappeared or moved out of range");
             return;
         }
         if (this.activeCanvas.distanceToSqr(this.client.player) > 36.0) {
-            this.client.player.sendSystemMessage(Component.literal("§cStopping: Moved too far from ArtMap canvas."));
+            this.client.player.displayClientMessage(Component.literal("§cStopping: Moved too far from ArtMap canvas."), false);
             this.stopPaintingWithReason("Moved too far from canvas");
             return;
         }
@@ -785,7 +785,7 @@ public class AutoPainter {
         if (this.bucketPhase == BucketPhase.NONE) {
             AdaptivePaceController.PollResult poll = this.paceController.pollConfirmations(liveColors, now);
             if (poll.message != null) {
-                this.client.player.sendSystemMessage(Component.literal(poll.message));
+                this.client.player.displayClientMessage(Component.literal(poll.message), false);
             }
             int confirmedNow = this.paceController.getConfirmedPixelsTotal();
             if (confirmedNow > this.lastConfirmedPixelsCount) {
@@ -798,9 +798,9 @@ public class AutoPainter {
                 if (stalledMs >= 30_000L) {
                     this.stallAlertSent = true;
                     long stalledSec = stalledMs / 1000L;
-                    this.client.player.sendSystemMessage(Component.literal(
+                    this.client.player.displayClientMessage(Component.literal(
                             "§e[AutoPalette] Warning: no confirmed canvas updates for " + stalledSec + "s (check easel / lag / protection)."
-                    ));
+                    ), false);
                     SessionAlertHelper.playAlertSound();
                     String batchLabel = BatchAutomationManager.INSTANCE.isActive()
                             ? BatchAutomationManager.INSTANCE.getBatchProgressLabel()
@@ -970,12 +970,11 @@ public class AutoPainter {
                     this.client.gameMode.attack(this.client.player, this.activeCanvas);
                     this.skipRemainingFlowChain = false;
                 } else {
-                    // Send a single MC 26.3 ServerboundInteractPacket directly (no local ItemFrame prediction)
-                    this.client.player.connection.send(new ServerboundInteractPacket(
-                            this.activeCanvas.getId(),
-                            InteractionHand.MAIN_HAND,
-                            Vec3.ZERO,
-                            this.client.player.isShiftKeyDown()
+                    // Send a single MC 1.21.8 ServerboundInteractPacket directly (no local ItemFrame prediction)
+                    this.client.player.connection.send(ServerboundInteractPacket.createInteractionPacket(
+                            this.activeCanvas,
+                            this.client.player.isShiftKeyDown(),
+                            InteractionHand.MAIN_HAND
                     ));
                 }
 
@@ -1095,13 +1094,13 @@ public class AutoPainter {
                     }
                 }
                 if (plan.sampleCheckCoords.length > 0 && matched * 2 >= plan.sampleCheckCoords.length) {
-                    this.client.player.sendSystemMessage(Component.literal(
+                    this.client.player.displayClientMessage(Component.literal(
                             "§d[Turbo] Bucket pre-fill landed (" + matched + "/" + plan.sampleCheckCoords.length + " sample checks)!"
-                    ));
+                    ), false);
                 } else {
-                    this.client.player.sendSystemMessage(Component.literal(
+                    this.client.player.displayClientMessage(Component.literal(
                             "§e[Turbo] Bucket pre-fill did not apply (server may use legacy ArtMap) — continuing normally."
-                    ));
+                    ), false);
                 }
                 this.bucketPhase = BucketPhase.SELECT_RETURN_SLOT;
             }
@@ -1131,9 +1130,9 @@ public class AutoPainter {
                 }
                 this.lastPassRemaining = remaining;
                 this.planAndLoadPass(liveColors, false);
-                this.client.player.sendSystemMessage(Component.literal(
+                this.client.player.displayClientMessage(Component.literal(
                         "§a[Turbo] Continuing with " + this.totalPixelsThisPass + " pixels (" + this.totalClicksThisPass + " clicks)..."
-                ));
+                ), false);
             }
             case NONE -> {
             }
@@ -1176,9 +1175,9 @@ public class AutoPainter {
                     this.triggerNeedsRestock(liveColors);
                     return;
                 }
-                this.client.player.sendSystemMessage(Component.literal(
+                this.client.player.displayClientMessage(Component.literal(
                         "§eStopping verification: " + remaining + " pixels unchanged across 2 passes."
-                ));
+                ), false);
                 this.finishJob();
                 return;
             }
@@ -1192,9 +1191,9 @@ public class AutoPainter {
                 || this.currentPass >= SURGICAL_REPAIR_PASS_START;
         this.paceController.resetForNewPass(true);
         this.planAndLoadPass(liveColors, surgical);
-        this.client.player.sendSystemMessage(Component.literal(
+        this.client.player.displayClientMessage(Component.literal(
                 "§aStarting pass " + this.currentPass + (surgical ? " (surgical)" : "") + " (" + remaining + " pixels remaining, " + this.totalClicksThisPass + " clicks)..."
-        ));
+        ), false);
     }
 
     private void triggerNeedsRestock(byte[] liveColors) {
@@ -1222,7 +1221,7 @@ public class AutoPainter {
             return;
         }
         this.missingItemName = this.getDisplayNameFor(itemId);
-        this.client.player.sendSystemMessage(Component.literal("§cStopping: Missing " + this.missingItemName + "!"));
+        this.client.player.displayClientMessage(Component.literal("§cStopping: Missing " + this.missingItemName + "!"), false);
         SessionAlertHelper.playAlertSound();
         DiscordWebhookNotifier.sendMissingItem(
                 this.jobImageName,
@@ -1290,11 +1289,11 @@ public class AutoPainter {
         }
 
         int targetHotbarSlot = this.chooseHotbarSlotForSwap(protectedSlot);
-        this.client.gameMode.handleContainerInput(
+        this.client.gameMode.handleInventoryMouseClick(
                 this.client.player.inventoryMenu.containerId,
                 invSlot,
                 targetHotbarSlot,
-                ContainerInput.SWAP,
+                ClickType.SWAP,
                 this.client.player
         );
         this.lastEquippedHotbarSlot = targetHotbarSlot;
@@ -1370,7 +1369,7 @@ public class AutoPainter {
         if (this.client.player == null || itemId == null || itemId.isEmpty()) {
             return -1;
         }
-        Identifier targetId = Identifier.parse(itemId);
+        ResourceLocation targetId = ResourceLocation.parse(itemId);
         // Prefer exact match in hotbar first (avoids unnecessary container SWAPs!)
         for (int i = 0; i < 9; i++) {
             ItemStack stack = this.client.player.getInventory().getItem(i);
@@ -1388,7 +1387,7 @@ public class AutoPainter {
     }
 
     private String getDisplayNameFor(String itemId) {
-        Identifier targetId = Identifier.parse(itemId);
+        ResourceLocation targetId = ResourceLocation.parse(itemId);
         Item item = BuiltInRegistries.ITEM.getValue(targetId);
         return item.getName(new ItemStack(item)).getString();
     }
@@ -1562,23 +1561,23 @@ public class AutoPainter {
                     ? String.format(" · %.1f px/s (%.2f/t)", avgPps, avgPps / 20.0)
                     : "";
             if (remainingUnmatched > 0) {
-                this.client.player.sendSystemMessage(Component.literal(
+                this.client.player.displayClientMessage(Component.literal(
                         "§ePass ended with " + remainingUnmatched + " unmatched pixel(s) (" + DiscordWebhookNotifier.formatDuration(elapsed) + rateStr + ")."
-                ));
+                ), false);
             } else {
-                this.client.player.sendSystemMessage(Component.literal(
+                this.client.player.displayClientMessage(Component.literal(
                         "§aDrawing successfully finished! (" + DiscordWebhookNotifier.formatDuration(elapsed) + rateStr + ")"
-                ));
+                ), false);
             }
             if (!skipInternalSave && this.autoSave && resolvedTitle != null && !resolvedTitle.isBlank()) {
                 if (hasEmptyMainInventorySlot(this.client.player)) {
                     this.client.player.connection.sendCommand("artmap save " + resolvedTitle.trim());
                 } else {
                     String title = resolvedTitle.trim();
-                    this.client.player.sendSystemMessage(Component.literal(
+                    this.client.player.displayClientMessage(Component.literal(
                             "§c[AutoPalette] Inventory full (0/36 main slots free) — skipped /artmap save '"
                                     + title + "' so artmap won't drop! Free 1 slot and save manually."
-                    ));
+                    ), false);
                     DiscordWebhookNotifier.sendAutomationLog(
                             "Save Skipped — Inventory Full",
                             "Skipped `/artmap save " + title + "` because all 36 main inventory slots are full (armor/offhand excluded).",

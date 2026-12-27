@@ -5,7 +5,7 @@ import com.example.autopalette.client.util.DiscordWebhookNotifier;
 import com.example.autopalette.client.util.ProgressMilestoneTracker;
 import java.util.List;
 import net.minecraft.client.Minecraft;
-import net.minecraft.client.gui.GuiGraphicsExtractor;
+import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.components.Button;
 import net.minecraft.client.gui.components.EditBox;
 import net.minecraft.client.gui.screens.Screen;
@@ -183,7 +183,7 @@ public class DiscordWebhookScreen extends ScaledPanelScreen {
                 .bounds(128, 224, 114, 20).build());
 
         this.addRenderableWidget(Button.builder(Component.literal("Cancel"), b ->
-                Minecraft.getInstance().gui.setScreen(this.parent))
+                Minecraft.getInstance().setScreen(this.parent))
                 .bounds(250, 224, 78, 20).build());
 
         this.updateLabels();
@@ -214,7 +214,7 @@ public class DiscordWebhookScreen extends ScaledPanelScreen {
         cfg.discordIncludeStats = this.includeStats;
         cfg.discordPingOnProgress = this.pingProgress;
         cfg.save();
-        Minecraft.getInstance().gui.setScreen(this.parent);
+        Minecraft.getInstance().setScreen(this.parent);
     }
 
     private void setStatus(String msg, int color) {
@@ -239,27 +239,27 @@ public class DiscordWebhookScreen extends ScaledPanelScreen {
     }
 
     @Override
-    protected void extractPanel(GuiGraphicsExtractor context, int mouseX, int mouseY, float delta) {
+    protected void extractPanel(GuiGraphics context, int mouseX, int mouseY, float delta) {
         context.fill(0, 0, PANEL_W, PANEL_H, 0x70101012);
-        context.outline(0, 0, PANEL_W, PANEL_H, 0x55FFFFFF);
+        drawOutline(context, 0, 0, PANEL_W, PANEL_H, 0x55FFFFFF);
         context.fill(0, 0, PANEL_W, 19, 0x66000000);
 
-        context.centeredText(this.font, this.title, PANEL_W / 2, 6, 0xFFFFFFFF);
-        context.text(this.font, "Discord Webhook URL (saved until changed):", 12, 42, 0xFFCCCCCC);
-        context.text(this.font, "Sender Name:", 12, 70, 0xFFBBBBBB);
-        context.text(this.font, "Optional Ping / Mention:", 174, 70, 0xFFBBBBBB);
+        context.drawCenteredString(this.font, this.title, PANEL_W / 2, 6, 0xFFFFFFFF);
+        context.drawString(this.font, "Discord Webhook URL (saved until changed):", 12, 42, 0xFFCCCCCC);
+        context.drawString(this.font, "Sender Name:", 12, 70, 0xFFBBBBBB);
+        context.drawString(this.font, "Optional Ping / Mention:", 174, 70, 0xFFBBBBBB);
 
         String displayStatus = this.statusText.isEmpty()
                 ? "Persists in config/autopalette/config.json"
                 : this.statusText;
         int col = this.statusText.isEmpty() ? 0xFF8892A6 : this.statusColor;
-        context.centeredText(this.font, this.trimToWidth(displayStatus, PANEL_W - 24), PANEL_W / 2, 204, col);
+        context.drawCenteredString(this.font, this.trimToWidth(displayStatus, PANEL_W - 24), PANEL_W / 2, 204, col);
 
         this.extractWidgets(context, mouseX, mouseY, delta);
     }
 
     @Override
-    protected void extractScreenOverlays(GuiGraphicsExtractor context, int screenMouseX, int screenMouseY) {
+    protected void extractScreenOverlays(GuiGraphics context, int screenMouseX, int screenMouseY) {
         int lx = this.toLocalMouseX(screenMouseX);
         int ly = this.toLocalMouseY(screenMouseY);
         if (lx >= 174 && lx <= 328 && ly >= 120 && ly <= 137) {
@@ -292,7 +292,7 @@ public class DiscordWebhookScreen extends ScaledPanelScreen {
 
     @Override
     public void onClose() {
-        Minecraft.getInstance().gui.setScreen(this.parent);
+        Minecraft.getInstance().setScreen(this.parent);
     }
 
     @Override

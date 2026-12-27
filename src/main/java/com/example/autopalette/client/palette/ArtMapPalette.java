@@ -13,7 +13,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import net.minecraft.core.registries.BuiltInRegistries;
-import net.minecraft.resources.Identifier;
+import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.item.Item;
 
 public class ArtMapPalette {
@@ -130,7 +130,7 @@ public class ArtMapPalette {
                     if (itemId == null) continue;
                     String displayName = itemId;
                     try {
-                        displayName = ((Item)BuiltInRegistries.ITEM.getValue(Identifier.parse((String)itemId))).getName(new net.minecraft.world.item.ItemStack((Item)BuiltInRegistries.ITEM.getValue(Identifier.parse((String)itemId)))).getString();
+                        displayName = ((Item)BuiltInRegistries.ITEM.getValue(ResourceLocation.parse((String)itemId))).getName(new net.minecraft.world.item.ItemStack((Item)BuiltInRegistries.ITEM.getValue(ResourceLocation.parse((String)itemId)))).getString();
                     }
                     catch (Exception exception) {
                         // empty catch block

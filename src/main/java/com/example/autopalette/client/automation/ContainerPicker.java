@@ -58,13 +58,13 @@ public final class ContainerPicker {
             return;
         }
         if (this.mode == PickMode.SUPPLY) {
-            player.sendSystemMessage(Component.literal(
+            player.displayClientMessage(Component.literal(
                     "§d[AutoPalette] Right-click Supply containers to add/remove. Press H when done."
-            ));
+            ), false);
         } else {
-            player.sendSystemMessage(Component.literal(
+            player.displayClientMessage(Component.literal(
                     "§d[AutoPalette] Right-click the Output container (for finished art). Press H to cancel."
-            ));
+            ), false);
         }
     }
 
@@ -104,7 +104,7 @@ public final class ContainerPicker {
         if (level == null) {
             return "minecraft:overworld";
         }
-        return level.dimension().identifier().toString();
+        return level.dimension().location().toString();
     }
 
     public static double distanceTo(LocalPlayer player, AutoPaletteConfig.ContainerPos pos) {
@@ -138,7 +138,7 @@ public final class ContainerPicker {
         }
         BlockPos pos = hitResult.getBlockPos();
         if (!isSupportedContainer(level, pos)) {
-            player.sendSystemMessage(Component.literal("§e[AutoPalette] Not a supported container! Right-click a chest, barrel, shulker, hopper, or dispenser."));
+            player.displayClientMessage(Component.literal("§e[AutoPalette] Not a supported container! Right-click a chest, barrel, shulker, hopper, or dispenser."), false);
             return InteractionResult.FAIL;
         }
         PickMode activeMode = this.mode;
@@ -162,15 +162,15 @@ public final class ContainerPicker {
             if (existingIdx >= 0) {
                 cfg.supplyContainers.remove(existingIdx);
                 cfg.save();
-                player.sendSystemMessage(Component.literal(
+                player.displayClientMessage(Component.literal(
                         "§e[AutoPalette] Removed Supply " + label + " (" + pos.getX() + "," + pos.getY() + "," + pos.getZ() + ") · " + cfg.supplyContainers.size() + " bound."
-                ));
+                ), false);
             } else {
                 cfg.supplyContainers.add(new AutoPaletteConfig.ContainerPos(pos.getX(), pos.getY(), pos.getZ(), dim, label));
                 cfg.save();
-                player.sendSystemMessage(Component.literal(
+                player.displayClientMessage(Component.literal(
                         "§a[AutoPalette] Added Supply " + label + " (" + pos.getX() + "," + pos.getY() + "," + pos.getZ() + ") · " + cfg.supplyContainers.size() + " bound."
-                ));
+                ), false);
             }
             return true;
         }
@@ -180,12 +180,12 @@ public final class ContainerPicker {
             cfg.activeTab = 2;
             cfg.save();
             this.mode = PickMode.NONE;
-            player.sendSystemMessage(Component.literal(
+            player.displayClientMessage(Component.literal(
                     "§a[AutoPalette] Output set to " + label + " (" + pos.getX() + "," + pos.getY() + "," + pos.getZ() + ")."
-            ));
+            ), false);
             if (reopenOnOutput) {
                 Minecraft mc = Minecraft.getInstance();
-                mc.execute(() -> mc.gui.setScreen(new DrawScreen()));
+                mc.execute(() -> mc.setScreen(new DrawScreen()));
             }
             return true;
         }

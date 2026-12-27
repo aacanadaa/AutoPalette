@@ -21,7 +21,7 @@ import javax.imageio.ImageIO;
 import javax.swing.JFileChooser;
 import javax.swing.filechooser.FileNameExtensionFilter;
 import net.minecraft.client.Minecraft;
-import net.minecraft.util.Util;
+import net.minecraft.Util;
 
 public final class ImageFileHelper {
     private static final ExecutorService IO_EXECUTOR = Executors.newSingleThreadExecutor(r -> {

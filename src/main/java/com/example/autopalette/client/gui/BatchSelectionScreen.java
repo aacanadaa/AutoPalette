@@ -12,13 +12,12 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Set;
 import net.minecraft.client.Minecraft;
-import net.minecraft.client.gui.GuiGraphicsExtractor;
+import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.components.Button;
 import net.minecraft.client.gui.screens.Screen;
-import net.minecraft.client.input.MouseButtonEvent;
 import net.minecraft.client.renderer.RenderPipelines;
 import net.minecraft.network.chat.Component;
-import net.minecraft.resources.Identifier;
+import net.minecraft.resources.ResourceLocation;
 
 /**
  * Modal checklist screen allowing the user to pick exact artmaps inside the bound batch folder.
@@ -92,7 +91,7 @@ public class BatchSelectionScreen extends ScaledPanelScreen {
                 .bounds(10, 210, 120, 20).build());
 
         this.addRenderableWidget(Button.builder(Component.literal("Cancel"), b ->
-                Minecraft.getInstance().gui.setScreen(this.parent)
+                Minecraft.getInstance().setScreen(this.parent)
         ).bounds(272, 210, 78, 20).build());
     }
 
@@ -122,7 +121,7 @@ public class BatchSelectionScreen extends ScaledPanelScreen {
         }
         cfg.activeTab = 2;
         cfg.save();
-        Minecraft.getInstance().gui.setScreen(new DrawScreen());
+        Minecraft.getInstance().setScreen(new DrawScreen());
     }
 
     private boolean isNameSelected(String fileName) {
@@ -165,31 +164,31 @@ public class BatchSelectionScreen extends ScaledPanelScreen {
     }
 
     @Override
-    protected void extractPanel(GuiGraphicsExtractor context, int mouseX, int mouseY, float delta) {
+    protected void extractPanel(GuiGraphics context, int mouseX, int mouseY, float delta) {
         context.fill(0, 0, PANEL_W, PANEL_H, 0x70101012);
-        context.outline(0, 0, PANEL_W, PANEL_H, 0x55FFFFFF);
+        drawOutline(context, 0, 0, PANEL_W, PANEL_H, 0x55FFFFFF);
         context.fill(0, 0, PANEL_W, 20, 0x66000000);
         String folderLabel = (this.folder != null && this.folder.getFileName() != null)
                 ? " — " + this.folder.getFileName()
                 : "";
-        context.centeredText(this.font, this.trimToWidth("Select Artmaps" + folderLabel, PANEL_W - 20), PANEL_W / 2, 6, 0xFFFFFFFF);
+        context.drawCenteredString(this.font, this.trimToWidth("Select Artmaps" + folderLabel, PANEL_W - 20), PANEL_W / 2, 6, 0xFFFFFFFF);
 
         int selCount = this.selectedNames.size();
         int total = this.sortedImages.size();
         long etaMs = this.estimateSelectedTotalMillis(selCount);
         String summary = (selCount > 0 ? "§a" : "§c") + selCount + "/" + total + " selected"
                 + (etaMs > 0L ? " §7· ~" + EtaPredictor.formatEtaShort(etaMs) : "");
-        context.text(this.font, this.trimToWidth(summary, PANEL_W - 198), 190, 29, 0xFFDDDDDD);
+        context.drawString(this.font, this.trimToWidth(summary, PANEL_W - 198), 190, 29, 0xFFDDDDDD);
 
         context.fill(GRID_X, GRID_Y, GRID_X + GRID_W, GRID_Y + GRID_H, 0x52000000);
-        context.outline(GRID_X, GRID_Y, GRID_W, GRID_H, 0x38FFFFFF);
+        drawOutline(context, GRID_X, GRID_Y, GRID_W, GRID_H, 0x38FFFFFF);
 
         int totalRows = (total + COLS - 1) / COLS;
         int maxScroll = Math.max(0, totalRows - VISIBLE_ROWS);
         this.scrollRow = Math.max(0, Math.min(maxScroll, this.scrollRow));
 
         if (total == 0) {
-            context.centeredText(this.font, "No images in folder", GRID_X + GRID_W / 2, GRID_Y + GRID_H / 2 - 4, 0xFFAAAAAA);
+            context.drawCenteredString(this.font, "No images in folder", GRID_X + GRID_W / 2, GRID_Y + GRID_H / 2 - 4, 0xFFAAAAAA);
         } else {
             int startIdx = this.scrollRow * COLS;
             int endIdx = Math.min(total, startIdx + COLS * VISIBLE_ROWS);
@@ -207,9 +206,9 @@ public class BatchSelectionScreen extends ScaledPanelScreen {
 
                 int bg = selected ? (hover ? 0x5529B85B : 0x441E6B38) : (hover ? 0x38FFFFFF : 0x26000000);
                 context.fill(cellX, cellY, cellX + CELL_W, cellY + CELL_H, bg);
-                context.outline(cellX, cellY, CELL_W, CELL_H, selected ? 0xFF55FF88 : (hover ? 0x66FFFFFF : 0x28FFFFFF));
+                drawOutline(context, cellX, cellY, CELL_W, CELL_H, selected ? 0xFF55FF88 : (hover ? 0x66FFFFFF : 0x28FFFFFF));
 
-                Identifier thumb = ThumbnailCache.INSTANCE.getOrRequest(p);
+                ResourceLocation thumb = ThumbnailCache.INSTANCE.getOrRequest(p);
                 int tx = cellX + 2;
                 int ty = cellY + 1;
                 if (thumb != null) {
@@ -222,14 +221,14 @@ public class BatchSelectionScreen extends ScaledPanelScreen {
                 int cbX = cellX + CELL_W - 14;
                 int cbY = cellY + 5;
                 context.fill(cbX, cbY, cbX + 11, cbY + 11, selected ? 0xCC1E6B38 : 0xAA000000);
-                context.outline(cbX, cbY, 11, 11, selected ? 0xFF55FF88 : 0x88FFFFFF);
+                drawOutline(context, cbX, cbY, 11, 11, selected ? 0xFF55FF88 : 0x88FFFFFF);
                 if (selected) {
-                    context.text(this.font, "§a✓", cbX + 2, cbY + 1, 0xFF66FF88);
+                    context.drawString(this.font, "§a✓", cbX + 2, cbY + 1, 0xFF66FF88);
                 }
 
                 String label = "#" + (idx + 1) + " " + name;
                 int maxW = (cbX - 3) - (tx + 21);
-                context.text(this.font, this.trimToWidth(label, maxW), tx + 21, cellY + 6, selected ? 0xFFE8FFEE : 0xFF999999);
+                context.drawString(this.font, this.trimToWidth(label, maxW), tx + 21, cellY + 6, selected ? 0xFFE8FFEE : 0xFF999999);
             }
 
             if (maxScroll > 0) {
@@ -246,10 +245,8 @@ public class BatchSelectionScreen extends ScaledPanelScreen {
     }
 
     @Override
-    protected boolean onPanelMouseClicked(MouseButtonEvent event, boolean doubleClick) {
-        if (event.button() == InputConstants.MOUSE_BUTTON_LEFT) {
-            double mouseX = event.x();
-            double mouseY = event.y();
+    protected boolean onPanelMouseClicked(double mouseX, double mouseY, int button) {
+        if (button == InputConstants.MOUSE_BUTTON_LEFT) {
             if (mouseX >= GRID_X && mouseX <= GRID_X + GRID_W && mouseY >= GRID_Y && mouseY <= GRID_Y + GRID_H) {
                 int total = this.sortedImages.size();
                 int startIdx = this.scrollRow * COLS;
@@ -270,7 +267,7 @@ public class BatchSelectionScreen extends ScaledPanelScreen {
                 }
             }
         }
-        return this.superMouseClickedLocal(event, doubleClick);
+        return this.superMouseClickedLocal(mouseX, mouseY, button);
     }
 
     @Override
@@ -286,7 +283,7 @@ public class BatchSelectionScreen extends ScaledPanelScreen {
 
     @Override
     public void onClose() {
-        Minecraft.getInstance().gui.setScreen(this.parent);
+        Minecraft.getInstance().setScreen(this.parent);
     }
 
     @Override
