@@ -137,19 +137,27 @@ public abstract class ScaledPanelScreen extends Screen {
     }
 
     @Override
-    public boolean mouseReleased(double mouseX, double mouseY, int button) {
-        return super.mouseReleased(this.toLocalX(mouseX), this.toLocalY(mouseY), button);
+    public final boolean mouseReleased(double mouseX, double mouseY, int button) {
+        return this.onPanelMouseReleased(this.toLocalX(mouseX), this.toLocalY(mouseY), button);
+    }
+
+    protected boolean onPanelMouseReleased(double localX, double localY, int button) {
+        return super.mouseReleased(localX, localY, button);
     }
 
     @Override
-    public boolean mouseDragged(double mouseX, double mouseY, int button, double dragX, double dragY) {
-        return super.mouseDragged(
+    public final boolean mouseDragged(double mouseX, double mouseY, int button, double dragX, double dragY) {
+        return this.onPanelMouseDragged(
                 this.toLocalX(mouseX),
                 this.toLocalY(mouseY),
                 button,
                 dragX / this.panelScale,
                 dragY / this.panelScale
         );
+    }
+
+    protected boolean onPanelMouseDragged(double localX, double localY, int button, double localDragX, double localDragY) {
+        return super.mouseDragged(localX, localY, button, localDragX, localDragY);
     }
 
     @Override
@@ -168,6 +176,14 @@ public abstract class ScaledPanelScreen extends Screen {
 
     protected final boolean superMouseClickedLocal(double localX, double localY, int button) {
         return super.mouseClicked(localX, localY, button);
+    }
+
+    protected final boolean superMouseReleasedLocal(double localX, double localY, int button) {
+        return super.mouseReleased(localX, localY, button);
+    }
+
+    protected final boolean superMouseDraggedLocal(double localX, double localY, int button, double localDragX, double localDragY) {
+        return super.mouseDragged(localX, localY, button, localDragX, localDragY);
     }
 
     protected final boolean superMouseScrolledLocal(double localX, double localY, double horizontalAmount, double verticalAmount) {

@@ -289,40 +289,54 @@ public final class ArtMapCache {
         }
     }
 
-    public void reprocessCurrentImage() {
-        AutoPaletteConfig cfg = AutoPaletteConfig.get();
-        if (this.cachedSourceImage == null) {
-            if (this.selectedImagePath != null && Files.isRegularFile(this.selectedImagePath)) {
-                try {
-                    BufferedImage img = ImageIO.read(this.selectedImagePath.toFile());
-                    if (img != null) {
-                        this.cachedSourceImage = img;
-                        this.cachedSourceWidth = img.getWidth();
-                        this.cachedSourceHeight = img.getHeight();
-                        this.rebuildOriginalPreviewBuffer();
-                    }
-                } catch (IOException ignored) {
-                }
-            }
-        }
-        if (this.cachedSourceImage == null) {
-            return;
-        }
+    public record QuantizeSettings(
+            int resolution,
+            int imageFitIndex,
+            DitherEngine.DitheringMode ditherMode,
+            int ditheringStrengthPercent,
+            boolean serpentineDithering,
+            DitherEngine.ColorMetric colorMetric,
+            int colorLimit,
+            boolean dyesOnly,
+            boolean allowCoalShading,
+            boolean allowFeatherShading,
+            String materialFilterMode,
+            Set<String> disabledMaterialIds,
+            Set<String> allowedMaterialIds
+    ) {
+    }
 
+    public static QuantizeSettings snapshotSettings(AutoPaletteConfig cfg) {
+        Set<String> disabled = cfg.disabledMaterialIds == null ? Set.of() : Set.copyOf(cfg.disabledMaterialIds);
+        Set<String> allowed = cfg.allowedMaterialIds == null ? Set.of() : Set.copyOf(cfg.allowedMaterialIds);
+        return new QuantizeSettings(
+                CANVAS_SIZES[cfg.canvasSizeIndex],
+                cfg.imageFitIndex,
+                DitherEngine.DitheringMode.byId(cfg.ditheringModeId),
+                cfg.ditheringStrengthPercent,
+                cfg.serpentineDithering,
+                DitherEngine.ColorMetric.byId(cfg.colorMetricId),
+                COLOR_LIMITS[cfg.maxColorsIndex],
+                cfg.dyesOnly,
+                cfg.allowCoalShading,
+                cfg.allowFeatherShading,
+                cfg.materialFilterMode,
+                disabled,
+                allowed
+        );
+    }
+
+    public static ArtMapPalette.MappedColor[][] quantizeImage(BufferedImage source, QuantizeSettings settings) {
         ArtMapPalette palette = ArtMapPalette.getInstance();
-        int resolution = CANVAS_SIZES[cfg.canvasSizeIndex];
-        BufferedImage resized = DitherEngine.fitImage(this.cachedSourceImage, resolution, cfg.imageFitIndex);
-        this.rebuildOriginalPreviewBuffer();
-
-        DitherEngine.DitheringMode mode = DitherEngine.DitheringMode.byId(cfg.ditheringModeId);
-        DitherEngine.ColorMetric metric = DitherEngine.ColorMetric.byId(cfg.colorMetricId);
-        int limit = COLOR_LIMITS[cfg.maxColorsIndex];
+        int resolution = settings.resolution();
+        BufferedImage resized = DitherEngine.fitImage(source, resolution, settings.imageFitIndex());
+        int limit = settings.colorLimit();
 
         Set<ArtMapPalette.PaletteEntry> eligibleEntries = PaletteFilterHelper.filterBaseEntries(
                 palette.getBaseEntries(),
-                cfg.materialFilterMode,
-                cfg.disabledMaterialIds,
-                cfg.allowedMaterialIds
+                settings.materialFilterMode(),
+                settings.disabledMaterialIds(),
+                settings.allowedMaterialIds()
         );
 
         Set<ArtMapPalette.PaletteEntry> allowedBaseEntries = new HashSet<>();
@@ -331,7 +345,8 @@ public final class ArtMapCache {
         } else {
             List<ArtMapPalette.MappedColor> pool = palette.getMappedColors().stream()
                     .filter(c -> eligibleEntries.contains(c.baseEntry))
-                    .filter(c -> PaletteFilterHelper.isShadeAllowed(c.shade, cfg.dyesOnly, cfg.allowCoalShading, cfg.allowFeatherShading))
+                    .filter(c -> PaletteFilterHelper.isShadeAllowed(
+                            c.shade, settings.dyesOnly(), settings.allowCoalShading(), settings.allowFeatherShading()))
                     .toList();
             if (pool.isEmpty()) {
                 pool = palette.getMappedColors().stream()
@@ -361,12 +376,38 @@ public final class ArtMapCache {
             }
         }
 
-        this.mappedGrid = DitherEngine.quantize(
-                resized, palette, allowedBaseEntries, cfg.dyesOnly,
-                cfg.allowCoalShading, cfg.allowFeatherShading,
-                mode, cfg.ditheringStrengthPercent, cfg.serpentineDithering, metric
+        return DitherEngine.quantize(
+                resized, palette, allowedBaseEntries, settings.dyesOnly(),
+                settings.allowCoalShading(), settings.allowFeatherShading(),
+                settings.ditherMode(), settings.ditheringStrengthPercent(),
+                settings.serpentineDithering(), settings.colorMetric()
         );
-        this.mappedResolution = resolution;
+    }
+
+    public void reprocessCurrentImage() {
+        AutoPaletteConfig cfg = AutoPaletteConfig.get();
+        if (this.cachedSourceImage == null) {
+            if (this.selectedImagePath != null && Files.isRegularFile(this.selectedImagePath)) {
+                try {
+                    BufferedImage img = ImageIO.read(this.selectedImagePath.toFile());
+                    if (img != null) {
+                        this.cachedSourceImage = img;
+                        this.cachedSourceWidth = img.getWidth();
+                        this.cachedSourceHeight = img.getHeight();
+                        this.rebuildOriginalPreviewBuffer();
+                    }
+                } catch (IOException ignored) {
+                }
+            }
+        }
+        if (this.cachedSourceImage == null) {
+            return;
+        }
+
+        QuantizeSettings settings = snapshotSettings(cfg);
+        this.rebuildOriginalPreviewBuffer();
+        this.mappedGrid = quantizeImage(this.cachedSourceImage, settings);
+        this.mappedResolution = settings.resolution();
         this.rebuildMappedPreviewBuffer();
         this.recalculateMaterials(true);
         this.saveCacheToDisk();

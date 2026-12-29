@@ -5,6 +5,7 @@ import com.example.autopalette.client.palette.ArtMapPalette;
 import com.example.autopalette.client.palette.DitherEngine;
 import com.example.autopalette.client.palette.PaletteFilterHelper;
 import com.example.autopalette.client.util.DiscordWebhookNotifier;
+import com.example.autopalette.client.util.FolderMosaicHelper;
 import com.example.autopalette.client.util.ImageFileHelper;
 import com.example.autopalette.client.util.ImageSplitter;
 import com.example.autopalette.client.util.ProgressMilestoneTracker;
@@ -25,12 +26,12 @@ import java.util.concurrent.atomic.AtomicInteger;
 import javax.imageio.ImageIO;
 
 /**
- * Standalone unit test suite for AutoPalette Turbo v2.0.8 automation logic:
+ * Standalone unit test suite for AutoPalette Turbo v2.0.9 automation logic:
  * ArtTitleFormatter, natural sorting, ContainerTransferPlanner, partial-inventory
  * multi-trip TurboStrokePlanner convergence, batch helpers, Discord helpers,
  * EtaPredictor, save-slot reservation/freeing, custom batch file selection,
  * PaletteFilterHelper + DitherEngine filtering, ProgressMilestoneTracker,
- * and large-grid ImageSplitter (>10x10).
+ * large-grid ImageSplitter (>10x10), and FolderMosaicHelper grid detection.
  */
 public final class AutomationLogicTest {
     private static int passed = 0;
@@ -49,8 +50,9 @@ public final class AutomationLogicTest {
         run("PaletteFilterHelper & DitherEngine shade/material filtering", AutomationLogicTest::testPaletteFilterHelper);
         run("ProgressMilestoneTracker milestones, throttle, timed & bars", AutomationLogicTest::testProgressMilestoneTracker);
         run("ImageSplitter large grids (>10x10), padding, cap & output", AutomationLogicTest::testImageSplitterLargeGrid);
+        run("FolderMosaicHelper grid detection, layout.txt & sizing", AutomationLogicTest::testFolderMosaicHelper);
 
-        System.out.println("\nALL " + passed + "/13 AUTOMATION LOGIC TESTS PASSED!");
+        System.out.println("\nALL " + passed + "/14 AUTOMATION LOGIC TESTS PASSED!");
     }
 
     private static void run(String name, Runnable fn) {
@@ -751,6 +753,128 @@ public final class AutomationLogicTest {
         } finally {
             if (tempDir != null) {
                 try (var stream = Files.walk(tempDir)) {
+                    stream.sorted(Comparator.reverseOrder()).forEach(p -> {
+                        try {
+                            Files.deleteIfExists(p);
+                        } catch (IOException ignored) {
+                        }
+                    });
+                } catch (IOException ignored) {
+                }
+            }
+        }
+    }
+
+    private static void testFolderMosaicHelper() {
+        // 1) parseRowCol matching & rejection
+        assertEq(new FolderMosaicHelper.GridCoord(1, 1), FolderMosaicHelper.parseRowCol("r1_c1.png"), "r1_c1.png");
+        assertEq(new FolderMosaicHelper.GridCoord(1, 12), FolderMosaicHelper.parseRowCol("r01_c12.png"), "r01_c12.png");
+        assertEq(new FolderMosaicHelper.GridCoord(1, 100), FolderMosaicHelper.parseRowCol("r001_c100.png"), "r001_c100.png");
+        assertEq(new FolderMosaicHelper.GridCoord(2, 3), FolderMosaicHelper.parseRowCol("mural_r2_c3.jpg"), "mural_r2_c3.jpg");
+        assertEq(new FolderMosaicHelper.GridCoord(3, 4), FolderMosaicHelper.parseRowCol("row3_col4.png"), "row3_col4.png");
+        assertEq(new FolderMosaicHelper.GridCoord(0, 0), FolderMosaicHelper.parseRowCol("r0_c0.png"), "r0_c0.png");
+        assertEq(null, FolderMosaicHelper.parseRowCol("car1_cat2.png"), "reject non-grid car1_cat2.png");
+        assertEq(null, FolderMosaicHelper.parseRowCol("photo_01.png"), "reject photo_01.png");
+
+        // 2) Real ImageSplitter output (4x3) + layout.txt + missing tile + stray non-grid photo
+        Path tmpDir = null;
+        try {
+            tmpDir = Files.createTempDirectory("autopalette_mosaic_test_");
+            BufferedImage src = new BufferedImage(128, 96, BufferedImage.TYPE_INT_RGB);
+            ImageSplitter.SplitResult split = ImageSplitter.splitAndSave(
+                    src, tmpDir, "mural_4x3", 4, 3, ImageSplitter.FitMode.FILL_CROP, 32
+            );
+            List<Path> images = ImageFileHelper.listImagesInFolder(split.outputFolder());
+            FolderMosaicHelper.GridLayout full = FolderMosaicHelper.detectLayout(split.outputFolder(), images, 2, 2);
+            assertEq(4, full.cols(), "split 4x3 cols");
+            assertEq(3, full.rows(), "split 4x3 rows");
+            assertEq(12, full.placedTiles(), "split 4x3 placed tiles");
+            assertEq(0, full.skippedNonGrid(), "split 4x3 zero skipped");
+            assertEq("r_c + layout.txt", full.sourceLabel(), "split 4x3 sourceLabel");
+            assertTrue(full.fromRcNames(), "fromRcNames true");
+            for (int r = 0; r < 3; r++) {
+                for (int c = 0; c < 4; c++) {
+                    String expectedName = ImageSplitter.formatTileFileName(r + 1, c + 1, 3, 4);
+                    assertEq(expectedName, full.cells()[r][c].getFileName().toString(), "cell " + r + "," + c);
+                }
+            }
+
+            // Delete r3_c4.png and add stray source_photo.png -> still 4x3, 11 placed, 1 skipped
+            Files.deleteIfExists(split.outputFolder().resolve(ImageSplitter.formatTileFileName(3, 4, 3, 4)));
+            Files.write(split.outputFolder().resolve("source_photo.png"), new byte[]{1, 2, 3});
+            List<Path> withGap = ImageFileHelper.listImagesInFolder(split.outputFolder());
+            FolderMosaicHelper.GridLayout gapped = FolderMosaicHelper.detectLayout(split.outputFolder(), withGap, 2, 2);
+            assertEq(4, gapped.cols(), "gapped cols preserved by layout.txt");
+            assertEq(3, gapped.rows(), "gapped rows preserved by layout.txt");
+            assertEq(11, gapped.placedTiles(), "gapped placed tiles");
+            assertEq(1, gapped.skippedNonGrid(), "stray non-grid photo skipped");
+            assertEq(null, gapped.cells()[2][3], "deleted tile slot stays null");
+
+            // 3) 0-based r0_c0..r1_c2 -> normalized to 3x2 with 6 placed
+            Path zeroDir = tmpDir.resolve("zero_based");
+            Files.createDirectories(zeroDir);
+            List<Path> zeroFiles = new ArrayList<>();
+            for (int r = 0; r < 2; r++) {
+                for (int c = 0; c < 3; c++) {
+                    zeroFiles.add(zeroDir.resolve("r" + r + "_c" + c + ".png"));
+                }
+            }
+            FolderMosaicHelper.GridLayout zeroLayout = FolderMosaicHelper.detectLayout(zeroDir, zeroFiles, 1, 1);
+            assertEq(3, zeroLayout.cols(), "0-based cols");
+            assertEq(2, zeroLayout.rows(), "0-based rows");
+            assertEq(6, zeroLayout.placedTiles(), "0-based placed");
+            assertEq("r0_c0.png", zeroLayout.cells()[0][0].getFileName().toString(), "0-based top-left");
+            assertEq("r1_c2.png", zeroLayout.cells()[1][2].getFileName().toString(), "0-based bottom-right");
+
+            // 4) Folder-name fallback (banner_3x2 with 6 plain files)
+            Path bannerDir = tmpDir.resolve("banner_3x2");
+            List<Path> plain6 = new ArrayList<>();
+            for (int i = 1; i <= 6; i++) {
+                plain6.add(bannerDir.resolve("img_" + i + ".png"));
+            }
+            FolderMosaicHelper.GridLayout bannerLayout = FolderMosaicHelper.detectLayout(bannerDir, plain6, 2, 2);
+            assertEq(3, bannerLayout.cols(), "folder-name cols");
+            assertEq(2, bannerLayout.rows(), "folder-name rows");
+            assertEq("folder name", bannerLayout.sourceLabel(), "folder-name label");
+
+            // 5) Splitter fallback (4x2 == 8 plain files)
+            Path plainDir = tmpDir.resolve("misc");
+            List<Path> plain8 = new ArrayList<>();
+            for (int i = 1; i <= 8; i++) {
+                plain8.add(plainDir.resolve("pic_" + i + ".png"));
+            }
+            FolderMosaicHelper.GridLayout splitFallback = FolderMosaicHelper.detectLayout(plainDir, plain8, 4, 2);
+            assertEq(4, splitFallback.cols(), "splitter fallback cols");
+            assertEq(2, splitFallback.rows(), "splitter fallback rows");
+            assertEq("splitter grid", splitFallback.sourceLabel(), "splitter fallback label");
+
+            // 6) Auto-square fallback (5 plain files -> 3x2)
+            List<Path> plain5 = plain8.subList(0, 5);
+            FolderMosaicHelper.GridLayout autoSq = FolderMosaicHelper.detectLayout(plainDir, plain5, 9, 9);
+            assertEq(3, autoSq.cols(), "auto-square cols");
+            assertEq(2, autoSq.rows(), "auto-square rows");
+            assertEq("auto grid", autoSq.sourceLabel(), "auto-square label");
+
+            // 7) Manual override
+            FolderMosaicHelper.GridLayout manual = FolderMosaicHelper.buildManualLayout(plain5, 5, 1);
+            assertEq(5, manual.cols(), "manual cols");
+            assertEq(1, manual.rows(), "manual rows");
+            assertEq(5, manual.placedTiles(), "manual placed");
+            assertEq("manual", manual.sourceLabel(), "manual label");
+            assertTrue(!manual.fromRcNames(), "manual fromRcNames false");
+
+            // 8) Composite sizing caps
+            FolderMosaicHelper.CompositeSize sz8 = FolderMosaicHelper.computeCompositeSize(8, 8, 128, 2048);
+            assertEq(new FolderMosaicHelper.CompositeSize(128, 1024, 1024), sz8, "8x8 at 128px");
+            FolderMosaicHelper.CompositeSize sz16x9 = FolderMosaicHelper.computeCompositeSize(16, 9, 128, 2048);
+            assertEq(new FolderMosaicHelper.CompositeSize(128, 2048, 1152), sz16x9, "16x9 at 128px");
+            FolderMosaicHelper.CompositeSize sz100 = FolderMosaicHelper.computeCompositeSize(100, 100, 128, 2048);
+            assertEq(new FolderMosaicHelper.CompositeSize(20, 2000, 2000), sz100, "100x100 clamped to 20px");
+        } catch (IOException e) {
+            throw new AssertionError("IO error in testFolderMosaicHelper", e);
+        } finally {
+            if (tmpDir != null) {
+                try (var stream = Files.walk(tmpDir)) {
                     stream.sorted(Comparator.reverseOrder()).forEach(p -> {
                         try {
                             Files.deleteIfExists(p);

@@ -12,6 +12,7 @@ import com.example.autopalette.client.painter.AutoPainter;
 import com.example.autopalette.client.palette.DitherEngine;
 import com.example.autopalette.client.palette.PaletteFilterHelper;
 import com.example.autopalette.client.state.ArtMapCache;
+import com.example.autopalette.client.util.FolderMosaicHelper;
 import com.example.autopalette.client.util.ImageFileHelper;
 import com.example.autopalette.client.util.MaterialHighlighter;
 import java.io.IOException;
@@ -134,6 +135,7 @@ public class DrawScreen extends ScaledPanelScreen {
     private Button drawBtn;
     private Button pauseBtn;
     private Button stopBtn;
+    private Button folderPreviewBtn;
     private Button clearCacheBtn;
     private Button webhookBtn;
     private Button globalHighlightBtn;
@@ -150,7 +152,7 @@ public class DrawScreen extends ScaledPanelScreen {
     private boolean lastPaused = false;
 
     public DrawScreen() {
-        super(Component.literal("AutoPalette Turbo v2.0.8"), PANEL_W, PANEL_H);
+        super(Component.literal("AutoPalette Turbo v2.0.9"), PANEL_W, PANEL_H);
         ArtMapCache.INSTANCE.ensureLoadedFromDisk();
     }
 
@@ -564,11 +566,20 @@ public class DrawScreen extends ScaledPanelScreen {
             this.updateAllLabels();
         }).bounds(RIGHT_X + 70, 191, 60, 17).build());
 
-        this.clearCacheBtn = this.addRenderableWidget(Button.builder(Component.literal("Clear ArtMap"), b -> {
+        this.folderPreviewBtn = this.addRenderableWidget(Button.builder(Component.literal("Folder View"), b -> {
+            Path target = this.resolvePreviewFolder();
+            if (target == null) {
+                ArtMapCache.INSTANCE.setNotice("Open a folder with images first!", 0xFFFFAA55);
+                return;
+            }
+            Minecraft.getInstance().setScreen(new FolderPreviewScreen(this, target));
+        }).bounds(RIGHT_X, 210, 82, 15).build());
+
+        this.clearCacheBtn = this.addRenderableWidget(Button.builder(Component.literal("Clear"), b -> {
             ArtMapCache.INSTANCE.clearCache();
             this.updateAllLabels();
             this.updateVisibility();
-        }).bounds(RIGHT_X, 210, RIGHT_W, 15).build());
+        }).bounds(RIGHT_X + 85, 210, 45, 15).build());
 
         // === Bottom Action Bar ===
         int barY = 232;
@@ -917,7 +928,24 @@ public class DrawScreen extends ScaledPanelScreen {
         this.pauseBtn.active = busy;
         this.stopBtn.visible = busy;
         this.stopBtn.active = busy;
+        this.folderPreviewBtn.active = this.resolvePreviewFolder() != null;
         this.clearCacheBtn.active = ArtMapCache.INSTANCE.hasActiveArtMap();
+    }
+
+    private Path resolvePreviewFolder() {
+        if (this.currentFolder != null && !ImageFileHelper.listImagesInFolder(this.currentFolder).isEmpty()) {
+            return this.currentFolder;
+        }
+        Path sel = ArtMapCache.INSTANCE.getSelectedImagePath();
+        if (sel != null && sel.getParent() != null && !ImageFileHelper.listImagesInFolder(sel.getParent()).isEmpty()) {
+            return sel.getParent();
+        }
+        AutoPaletteConfig cfg = AutoPaletteConfig.get();
+        Path batchFolder = ImageFileHelper.resolveSafeSubfolder(AutoPaletteConfig.getImagesDir(), cfg.batchFolderRelative);
+        if (!ImageFileHelper.listImagesInFolder(batchFolder).isEmpty()) {
+            return batchFolder;
+        }
+        return null;
     }
 
     @Override
@@ -1185,6 +1213,31 @@ public class DrawScreen extends ScaledPanelScreen {
                     ), screenMouseX, screenMouseY);
                 }
             }
+        }
+
+        // Folder View & Clear buttons under preview
+        if (localX >= RIGHT_X && localX <= RIGHT_X + 82 && localY >= 210 && localY <= 225) {
+            Path target = this.resolvePreviewFolder();
+            List<Component> tip = new ArrayList<>();
+            tip.add(Component.literal("§bFull Folder Preview"));
+            if (target != null) {
+                List<Path> imgs = ImageFileHelper.listImagesInFolder(target);
+                FolderMosaicHelper.GridLayout det = FolderMosaicHelper.detectLayout(
+                        target, imgs, cfg.splitterCols, cfg.splitterRows
+                );
+                String name = target.getFileName() != null ? target.getFileName().toString() : "images";
+                tip.add(Component.literal("§7Folder: §f" + name + " §7(" + imgs.size() + " imgs)"));
+                tip.add(Component.literal("§7Layout: §a" + det.cols() + "x" + det.rows() + " §8(" + det.sourceLabel() + ")"));
+                tip.add(Component.literal("§8Click to open large interactive mosaic."));
+            } else {
+                tip.add(Component.literal("§eNo images in current folder."));
+            }
+            context.setComponentTooltipForNextFrame(this.font, tip, screenMouseX, screenMouseY);
+        } else if (localX >= RIGHT_X + 85 && localX <= RIGHT_X + RIGHT_W && localY >= 210 && localY <= 225) {
+            context.setComponentTooltipForNextFrame(this.font, List.of(
+                    Component.literal("§eClear ArtMap"),
+                    Component.literal("§7Clears cached image & preview.")
+            ), screenMouseX, screenMouseY);
         }
     }
 
