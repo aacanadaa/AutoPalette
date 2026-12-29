@@ -4,6 +4,7 @@ import com.example.autopalette.client.automation.EtaPredictor;
 import com.example.autopalette.client.config.AutoPaletteConfig;
 import com.example.autopalette.client.palette.ArtMapPalette;
 import com.example.autopalette.client.palette.DitherEngine;
+import com.example.autopalette.client.palette.PaletteFilterHelper;
 import com.example.autopalette.client.state.ArtMapCache;
 import com.example.autopalette.client.util.FolderMosaicHelper;
 import com.example.autopalette.client.util.ImageFileHelper;
@@ -32,22 +33,34 @@ import net.minecraft.resources.ResourceLocation;
 
 /**
  * Large interactive modal that stitches all image tiles in a folder into one mosaic
- * preview using {@link FolderMosaicHelper} (auto-detecting rows/columns from
- * {@code r<row>_c<col>} filenames and {@code layout.txt}, with manual override).
+ * preview using {@link FolderMosaicHelper}, with a collapsible live dithering/settings
+ * sidebar and instant A/B blink comparison (Pin A vs. Live).
  */
 public class FolderPreviewScreen extends ScaledPanelScreen {
     private static final int PANEL_W = 468;
     private static final int PANEL_H = 256;
 
-    private static final int VP_X = 8;
+    private static final int SIDE_X = 8;
+    private static final int SIDE_Y = 42;
+    private static final int SIDE_W = 136;
+    private static final int SIDE_H = 192;
+
     private static final int VP_Y = 42;
-    private static final int VP_W = 452;
     private static final int VP_H = 192;
+
+    private static final int PICKER_X = 11;
+    private static final int PICKER_Y = 63;
+    private static final int PICKER_W = 130;
+    private static final int PICKER_H = 168;
+    private static final int PICKER_ROW_H = 15;
+
+    private static final int[] STRENGTH_STEPS = {25, 50, 75, 100, 125, 150};
 
     private static final int MAX_TEX_DIM = 2048;
     private static final int CHECK_DARK_ABGR = 0xFF1A1D22;
     private static final int CHECK_LIGHT_ABGR = 0xFF23272F;
     private static final ResourceLocation MOSAIC_TEX_ID = ResourceLocation.fromNamespaceAndPath("autopalette", "folder_mosaic_preview");
+    private static final ResourceLocation PIN_A_TEX_ID = ResourceLocation.fromNamespaceAndPath("autopalette", "folder_mosaic_pin_a");
 
     private final DrawScreen parent;
     private final Path folder;
@@ -57,6 +70,11 @@ public class FolderPreviewScreen extends ScaledPanelScreen {
     private boolean manualGrid = false;
     private boolean showMapped;
     private boolean showGrid = true;
+    private boolean showSettingsPanel = true;
+    private boolean showDitherPicker = false;
+    private int ditherPickerScroll = 0;
+    private boolean settingsChanged = false;
+    private boolean pendingRerender = false;
 
     private double zoom = 1.0;
     private double panX = 0.0;
@@ -69,6 +87,7 @@ public class FolderPreviewScreen extends ScaledPanelScreen {
     private double dragStartPanY = 0.0;
 
     private final AtomicInteger renderGen = new AtomicInteger(0);
+    private final Object pinLock = new Object();
     private volatile boolean closed = false;
     private volatile boolean rendering = false;
     private volatile int renderedTiles = 0;
@@ -83,9 +102,23 @@ public class FolderPreviewScreen extends ScaledPanelScreen {
     private int texH = 0;
     private boolean hasTexture = false;
 
+    private int[] latestAbgr = null;
+    private int latestW = 0;
+    private int latestH = 0;
+    private String latestLabel = "";
+
+    private DynamicTexture pinATexture = null;
+    private int pinnedW = 0;
+    private int pinnedH = 0;
+    private boolean hasPinA = false;
+    private boolean viewingPinA = false;
+    private String pinnedLabel = "";
+
     private int hoveredRow = -1;
     private int hoveredCol = -1;
 
+    // Toolbar widgets
+    private Button optsBtn;
     private Button viewModeBtn;
     private Button gridBtn;
     private Button colsMinusBtn;
@@ -96,6 +129,23 @@ public class FolderPreviewScreen extends ScaledPanelScreen {
     private Button zoomOutBtn;
     private Button zoomInBtn;
     private Button resetViewBtn;
+
+    // Sidebar settings widgets
+    private Button ditherPrevBtn;
+    private Button ditherModeBtn;
+    private Button ditherNextBtn;
+    private Button strengthMinusBtn;
+    private Button strengthPlusBtn;
+    private Button secondaryDitherBtn;
+    private Button canvasSizeBtn;
+    private Button imageFitBtn;
+    private Button maxColorsBtn;
+    private Button dyesOnlyBtn;
+    private Button coalBtn;
+    private Button featherBtn;
+    private Button paletteBtn;
+    private Button pinABtn;
+    private Button compareABtn;
 
     private record TileJob(int row, int col, Path path) {
     }
@@ -110,65 +160,262 @@ public class FolderPreviewScreen extends ScaledPanelScreen {
         this.layout = FolderMosaicHelper.detectLayout(this.folder, this.sortedImages, cfg.splitterCols, cfg.splitterRows);
     }
 
+    private int vpX() {
+        return this.showSettingsPanel ? 148 : 8;
+    }
+
+    private int vpW() {
+        return this.showSettingsPanel ? 312 : 452;
+    }
+
+    public void onExternalSettingsChanged() {
+        this.settingsChanged = true;
+        this.showMapped = true;
+        this.viewingPinA = false;
+        this.pendingRerender = true;
+    }
+
     @Override
     protected void initPanel() {
+        AutoPaletteConfig cfg = AutoPaletteConfig.get();
         int y = 22;
         int h = 17;
 
+        // Compact Top Toolbar (x=8..460)
+        this.optsBtn = this.addRenderableWidget(Button.builder(Component.empty(), b -> {
+            this.showSettingsPanel = !this.showSettingsPanel;
+            if (!this.showSettingsPanel) {
+                this.showDitherPicker = false;
+            }
+            this.computeDrawRect();
+            this.updateLabels();
+            this.updateVisibility();
+        }).bounds(8, y, 48, h).build());
+
         this.viewModeBtn = this.addRenderableWidget(Button.builder(Component.empty(), b -> {
             this.showMapped = !this.showMapped;
+            this.viewingPinA = false;
             this.updateLabels();
+            this.updateVisibility();
             this.startAsyncRender();
-        }).bounds(8, y, 88, h).build());
+        }).bounds(58, y, 78, h).build());
 
         this.gridBtn = this.addRenderableWidget(Button.builder(Component.empty(), b -> {
             this.showGrid = !this.showGrid;
             this.updateLabels();
-        }).bounds(99, y, 54, h).build());
+        }).bounds(138, y, 48, h).build());
 
         this.colsMinusBtn = this.addRenderableWidget(Button.builder(Component.literal("-"), b ->
                 this.adjustManualGrid(-(hasShiftDown() ? 5 : 1), 0))
-                .bounds(156, y, 14, h).build());
+                .bounds(189, y, 13, h).build());
 
         this.colsPlusBtn = this.addRenderableWidget(Button.builder(Component.literal("+"), b ->
                 this.adjustManualGrid(hasShiftDown() ? 5 : 1, 0))
-                .bounds(190, y, 14, h).build());
+                .bounds(221, y, 13, h).build());
 
         this.rowsMinusBtn = this.addRenderableWidget(Button.builder(Component.literal("-"), b ->
                 this.adjustManualGrid(0, -(hasShiftDown() ? 5 : 1)))
-                .bounds(214, y, 14, h).build());
+                .bounds(243, y, 13, h).build());
 
         this.rowsPlusBtn = this.addRenderableWidget(Button.builder(Component.literal("+"), b ->
                 this.adjustManualGrid(0, hasShiftDown() ? 5 : 1))
-                .bounds(248, y, 14, h).build());
+                .bounds(275, y, 13, h).build());
 
         this.autoGridBtn = this.addRenderableWidget(Button.builder(Component.literal("Auto"), b -> {
-            AutoPaletteConfig cfg = AutoPaletteConfig.get();
+            AutoPaletteConfig cur = AutoPaletteConfig.get();
             this.manualGrid = false;
-            this.layout = FolderMosaicHelper.detectLayout(this.folder, this.sortedImages, cfg.splitterCols, cfg.splitterRows);
+            this.viewingPinA = false;
+            this.layout = FolderMosaicHelper.detectLayout(this.folder, this.sortedImages, cur.splitterCols, cur.splitterRows);
             this.resetView();
             this.updateLabels();
             this.startAsyncRender();
-        }).bounds(265, y, 38, h).build());
+        }).bounds(290, y, 32, h).build());
 
         this.zoomOutBtn = this.addRenderableWidget(Button.builder(Component.literal("-"), b ->
-                this.zoomBy(1.0 / 1.25, VP_X + VP_W * 0.5, VP_Y + VP_H * 0.5))
-                .bounds(307, y, 16, h).build());
+                this.zoomBy(1.0 / 1.25, this.vpX() + this.vpW() * 0.5, VP_Y + VP_H * 0.5))
+                .bounds(325, y, 14, h).build());
 
         this.zoomInBtn = this.addRenderableWidget(Button.builder(Component.literal("+"), b ->
-                this.zoomBy(1.25, VP_X + VP_W * 0.5, VP_Y + VP_H * 0.5))
-                .bounds(357, y, 16, h).build());
+                this.zoomBy(1.25, this.vpX() + this.vpW() * 0.5, VP_Y + VP_H * 0.5))
+                .bounds(369, y, 14, h).build());
 
         this.resetViewBtn = this.addRenderableWidget(Button.builder(Component.literal("Reset"), b -> this.resetView())
-                .bounds(376, y, 40, h).build());
+                .bounds(385, y, 36, h).build());
 
         this.addRenderableWidget(Button.builder(Component.literal("Back"), b -> this.onClose())
-                .bounds(420, y, 40, h).build());
+                .bounds(423, y, 37, h).build());
+
+        // Settings Sidebar (x=11..141, y=45..171)
+        this.ditherPrevBtn = this.addRenderableWidget(Button.builder(Component.literal("<"), b -> {
+            DitherEngine.DitheringMode mode = DitherEngine.DitheringMode.byId(cfg.ditheringModeId).prev();
+            cfg.ditheringModeId = mode.name();
+            this.onSettingModified();
+        }).bounds(11, 45, 14, 16).build());
+
+        this.ditherModeBtn = this.addRenderableWidget(Button.builder(Component.empty(), b -> {
+            this.showDitherPicker = !this.showDitherPicker;
+            this.updateVisibility();
+        }).bounds(26, 45, 100, 16).build());
+
+        this.ditherNextBtn = this.addRenderableWidget(Button.builder(Component.literal(">"), b -> {
+            DitherEngine.DitheringMode mode = DitherEngine.DitheringMode.byId(cfg.ditheringModeId).next();
+            cfg.ditheringModeId = mode.name();
+            this.onSettingModified();
+        }).bounds(127, 45, 14, 16).build());
+
+        this.strengthMinusBtn = this.addRenderableWidget(Button.builder(Component.literal("-"), b -> this.stepStrength(-1))
+                .bounds(11, 63, 13, 16).build());
+
+        this.strengthPlusBtn = this.addRenderableWidget(Button.builder(Component.literal("+"), b -> this.stepStrength(1))
+                .bounds(56, 63, 13, 16).build());
+
+        this.secondaryDitherBtn = this.addRenderableWidget(Button.builder(Component.empty(), b -> {
+            DitherEngine.DitheringMode mode = DitherEngine.DitheringMode.byId(cfg.ditheringModeId);
+            if (mode.supportsSerpentine) {
+                cfg.serpentineDithering = !cfg.serpentineDithering;
+            } else {
+                cfg.colorMetricId = DitherEngine.ColorMetric.byId(cfg.colorMetricId).next().name();
+            }
+            this.onSettingModified();
+        }).bounds(71, 63, 70, 16).build());
+
+        this.canvasSizeBtn = this.addRenderableWidget(Button.builder(Component.empty(), b -> {
+            cfg.canvasSizeIndex = (cfg.canvasSizeIndex + 1) % ArtMapCache.CANVAS_SIZES.length;
+            this.onSettingModified();
+        }).bounds(11, 81, 64, 16).build());
+
+        this.imageFitBtn = this.addRenderableWidget(Button.builder(Component.empty(), b -> {
+            cfg.imageFitIndex = (cfg.imageFitIndex + 1) % ArtMapCache.IMAGE_FITS.length;
+            this.onSettingModified();
+        }).bounds(77, 81, 64, 16).build());
+
+        this.maxColorsBtn = this.addRenderableWidget(Button.builder(Component.empty(), b -> {
+            cfg.maxColorsIndex = (cfg.maxColorsIndex + 1) % ArtMapCache.COLOR_LIMITS.length;
+            this.onSettingModified();
+        }).bounds(11, 99, 64, 16).build());
+
+        this.dyesOnlyBtn = this.addRenderableWidget(Button.builder(Component.empty(), b -> {
+            cfg.dyesOnly = !cfg.dyesOnly;
+            this.onSettingModified();
+        }).bounds(77, 99, 64, 16).build());
+
+        this.coalBtn = this.addRenderableWidget(Button.builder(Component.empty(), b -> {
+            cfg.allowCoalShading = !cfg.allowCoalShading;
+            this.onSettingModified();
+        }).bounds(11, 117, 64, 16).build());
+
+        this.featherBtn = this.addRenderableWidget(Button.builder(Component.empty(), b -> {
+            cfg.allowFeatherShading = !cfg.allowFeatherShading;
+            this.onSettingModified();
+        }).bounds(77, 117, 64, 16).build());
+
+        this.paletteBtn = this.addRenderableWidget(Button.builder(Component.empty(), b -> {
+            this.showDitherPicker = false;
+            Minecraft.getInstance().setScreen(new PaletteFilterScreen(this));
+        }).bounds(11, 135, 130, 16).build());
+
+        this.pinABtn = this.addRenderableWidget(Button.builder(Component.empty(), b -> this.pinCurrentAsA())
+                .bounds(11, 155, 64, 16).build());
+
+        this.compareABtn = this.addRenderableWidget(Button.builder(Component.empty(), b -> {
+            if (this.hasPinA) {
+                this.viewingPinA = !this.viewingPinA;
+                this.updateLabels();
+            }
+        }).bounds(77, 155, 64, 16).build());
 
         this.updateLabels();
-        if (!this.hasTexture && !this.rendering) {
+        this.updateVisibility();
+        if (this.pendingRerender || (!this.hasTexture && !this.rendering)) {
+            this.pendingRerender = false;
             this.startAsyncRender();
         }
+    }
+
+    private void stepStrength(int delta) {
+        AutoPaletteConfig cfg = AutoPaletteConfig.get();
+        int idx = 3;
+        for (int i = 0; i < STRENGTH_STEPS.length; i++) {
+            if (STRENGTH_STEPS[i] >= cfg.ditheringStrengthPercent) {
+                idx = i;
+                break;
+            }
+        }
+        int nextIdx = Math.max(0, Math.min(STRENGTH_STEPS.length - 1, idx + delta));
+        if (STRENGTH_STEPS[nextIdx] != cfg.ditheringStrengthPercent) {
+            cfg.ditheringStrengthPercent = STRENGTH_STEPS[nextIdx];
+            this.onSettingModified();
+        }
+    }
+
+    private void onSettingModified() {
+        AutoPaletteConfig.get().save();
+        this.settingsChanged = true;
+        this.showMapped = true;
+        this.viewingPinA = false;
+        this.updateLabels();
+        this.updateVisibility();
+        this.startAsyncRender();
+    }
+
+    private void pinCurrentAsA() {
+        int[] snap;
+        int w;
+        int h;
+        String label;
+        synchronized (this.pinLock) {
+            if (this.latestAbgr == null || this.latestW <= 0 || this.latestH <= 0) {
+                return;
+            }
+            snap = this.latestAbgr.clone();
+            w = this.latestW;
+            h = this.latestH;
+            label = this.latestLabel;
+        }
+        NativeImage ni = new NativeImage(w, h, false);
+        for (int y = 0; y < h; y++) {
+            int rowBase = y * w;
+            for (int x = 0; x < w; x++) {
+                ni.setPixelABGR(x, y, snap[rowBase + x]);
+            }
+        }
+        Minecraft mc = Minecraft.getInstance();
+        mc.execute(() -> {
+            if (this.closed) {
+                ni.close();
+                return;
+            }
+            if (this.pinATexture != null) {
+                mc.getTextureManager().release(PIN_A_TEX_ID);
+                this.pinATexture = null;
+            }
+            this.pinATexture = new DynamicTexture(() -> "autopalette_folder_mosaic_pin_a", ni);
+            mc.getTextureManager().register(PIN_A_TEX_ID, this.pinATexture);
+            this.pinnedW = w;
+            this.pinnedH = h;
+            this.pinnedLabel = label;
+            this.hasPinA = true;
+            this.viewingPinA = false;
+            this.updateLabels();
+            this.updateVisibility();
+        });
+    }
+
+    private static String buildShortLabel(boolean mapped, ArtMapCache.QuantizeSettings settings) {
+        if (!mapped) {
+            return "Original";
+        }
+        DitherEngine.DitheringMode mode = settings.ditherMode();
+        String name = mode.displayName;
+        int space = name.indexOf(' ');
+        String shortName = (name.length() > 10 && space > 2) ? name.substring(0, space) : name;
+        if (shortName.length() > 10) {
+            shortName = shortName.substring(0, 10);
+        }
+        if (mode.supportsStrength) {
+            return shortName + " " + settings.ditheringStrengthPercent() + "%";
+        }
+        return shortName;
     }
 
     private void adjustManualGrid(int dCols, int dRows) {
@@ -178,6 +425,7 @@ public class FolderPreviewScreen extends ScaledPanelScreen {
             return;
         }
         this.manualGrid = true;
+        this.viewingPinA = false;
         this.layout = FolderMosaicHelper.buildManualLayout(this.sortedImages, nextCols, nextRows);
         this.resetView();
         this.updateLabels();
@@ -191,11 +439,17 @@ public class FolderPreviewScreen extends ScaledPanelScreen {
     }
 
     private void updateLabels() {
+        AutoPaletteConfig cfg = AutoPaletteConfig.get();
+        DitherEngine.DitheringMode mode = DitherEngine.DitheringMode.byId(cfg.ditheringModeId);
+
+        if (this.optsBtn != null) {
+            this.optsBtn.setMessage(Component.literal("Opts:" + (this.showSettingsPanel ? "§aY" : "§7N")));
+        }
         if (this.viewModeBtn != null) {
-            this.viewModeBtn.setMessage(Component.literal(this.showMapped ? "Mode: §bMapped" : "Mode: §eOriginal"));
+            this.viewModeBtn.setMessage(Component.literal(this.showMapped ? "§bMapped" : "§eOriginal"));
         }
         if (this.gridBtn != null) {
-            this.gridBtn.setMessage(Component.literal("Grid: " + (this.showGrid ? "§aON" : "§7OFF")));
+            this.gridBtn.setMessage(Component.literal("Grid:" + (this.showGrid ? "§aY" : "§7N")));
         }
         if (this.autoGridBtn != null) {
             this.autoGridBtn.active = this.manualGrid;
@@ -212,10 +466,110 @@ public class FolderPreviewScreen extends ScaledPanelScreen {
         if (this.rowsPlusBtn != null) {
             this.rowsPlusBtn.active = this.layout.rows() < ImageSplitter.MAX_GRID_DIM;
         }
+
+        if (this.ditherModeBtn != null) {
+            String shortDither = mode.displayName;
+            if (this.font.width(shortDither + " ▼") > 92) {
+                while (shortDither.length() > 4 && this.font.width(shortDither + ".. ▼") > 92) {
+                    shortDither = shortDither.substring(0, shortDither.length() - 1);
+                }
+                shortDither = shortDither + "..";
+            }
+            this.ditherModeBtn.setMessage(Component.literal(shortDither + " ▼"));
+        }
+        if (this.secondaryDitherBtn != null) {
+            if (mode.supportsSerpentine) {
+                this.secondaryDitherBtn.setMessage(Component.literal("Serp:" + (cfg.serpentineDithering ? "§aON" : "§7OFF")));
+            } else {
+                boolean fixedMetric = mode == DitherEngine.DitheringMode.NONE_NEAREST
+                        || mode == DitherEngine.DitheringMode.NONE_PERCEPTUAL
+                        || mode == DitherEngine.DitheringMode.NONE_CIELAB;
+                DitherEngine.ColorMetric metric = DitherEngine.ColorMetric.byId(cfg.colorMetricId);
+                this.secondaryDitherBtn.setMessage(Component.literal(fixedMetric ? "Auto" : metric.label));
+            }
+        }
+        if (this.canvasSizeBtn != null) {
+            this.canvasSizeBtn.setMessage(Component.literal("Res:" + ArtMapCache.CANVAS_SIZES[cfg.canvasSizeIndex]));
+        }
+        if (this.imageFitBtn != null) {
+            this.imageFitBtn.setMessage(Component.literal("Fit:" + ArtMapCache.IMAGE_FITS[cfg.imageFitIndex]));
+        }
+        if (this.maxColorsBtn != null) {
+            int limit = ArtMapCache.COLOR_LIMITS[cfg.maxColorsIndex];
+            this.maxColorsBtn.setMessage(Component.literal("Max:" + (limit == -1 ? "All" : String.valueOf(limit))));
+        }
+        if (this.dyesOnlyBtn != null) {
+            this.dyesOnlyBtn.setMessage(Component.literal("Dyes:" + (cfg.dyesOnly ? "§aON" : "§7OFF")));
+        }
+        if (this.coalBtn != null) {
+            this.coalBtn.setMessage(Component.literal("Coal:" + (cfg.allowCoalShading ? "§aON" : "§cOFF")));
+        }
+        if (this.featherBtn != null) {
+            this.featherBtn.setMessage(Component.literal("Fthr:" + (cfg.allowFeatherShading ? "§aON" : "§cOFF")));
+        }
+        if (this.paletteBtn != null) {
+            String badge = PaletteFilterHelper.shortBadge(
+                    cfg.materialFilterMode, cfg.disabledMaterialIds, cfg.allowedMaterialIds,
+                    cfg.allowCoalShading, cfg.allowFeatherShading
+            );
+            this.paletteBtn.setMessage(Component.literal("Palette".equals(badge) ? "Palette Filter..." : "Palette: " + badge));
+        }
+        if (this.pinABtn != null) {
+            this.pinABtn.setMessage(Component.literal(this.hasPinA ? "Re-Pin A" : "Pin A"));
+        }
+        if (this.compareABtn != null) {
+            if (!this.hasPinA) {
+                this.compareABtn.setMessage(Component.literal("§7View A/B"));
+            } else {
+                this.compareABtn.setMessage(Component.literal(this.viewingPinA ? "View:§ePinA" : "View:§aLive"));
+            }
+        }
+    }
+
+    private void updateVisibility() {
+        boolean side = this.showSettingsPanel;
+        boolean sideControls = side && !this.showDitherPicker;
+        DitherEngine.DitheringMode mode = DitherEngine.DitheringMode.byId(AutoPaletteConfig.get().ditheringModeId);
+        boolean fixedMetric = mode == DitherEngine.DitheringMode.NONE_NEAREST
+                || mode == DitherEngine.DitheringMode.NONE_PERCEPTUAL
+                || mode == DitherEngine.DitheringMode.NONE_CIELAB;
+
+        this.ditherPrevBtn.visible = side;
+        this.ditherPrevBtn.active = sideControls;
+        this.ditherModeBtn.visible = side;
+        this.ditherModeBtn.active = side;
+        this.ditherNextBtn.visible = side;
+        this.ditherNextBtn.active = sideControls;
+
+        this.strengthMinusBtn.visible = sideControls;
+        this.strengthMinusBtn.active = sideControls && mode.supportsStrength;
+        this.strengthPlusBtn.visible = sideControls;
+        this.strengthPlusBtn.active = sideControls && mode.supportsStrength;
+        this.secondaryDitherBtn.visible = sideControls;
+        this.secondaryDitherBtn.active = sideControls && (mode.supportsSerpentine || !fixedMetric);
+
+        this.canvasSizeBtn.visible = sideControls;
+        this.canvasSizeBtn.active = sideControls;
+        this.imageFitBtn.visible = sideControls;
+        this.imageFitBtn.active = sideControls;
+        this.maxColorsBtn.visible = sideControls;
+        this.maxColorsBtn.active = sideControls;
+        this.dyesOnlyBtn.visible = sideControls;
+        this.dyesOnlyBtn.active = sideControls;
+        this.coalBtn.visible = sideControls;
+        this.coalBtn.active = sideControls;
+        this.featherBtn.visible = sideControls;
+        this.featherBtn.active = sideControls;
+        this.paletteBtn.visible = sideControls;
+        this.paletteBtn.active = sideControls;
+
+        this.pinABtn.visible = sideControls;
+        this.pinABtn.active = sideControls && this.hasTexture;
+        this.compareABtn.visible = sideControls;
+        this.compareABtn.active = sideControls && this.hasPinA;
     }
 
     private void startAsyncRender() {
-        // Warm up palette on the client thread before spinning worker threads
         ArtMapPalette.getInstance();
 
         final AutoPaletteConfig cfg = AutoPaletteConfig.get();
@@ -226,6 +580,7 @@ public class FolderPreviewScreen extends ScaledPanelScreen {
         final int delayTicks = cfg.drawDelayTicks;
         final int turboClicksPerTick = cfg.turboClicksPerTick;
         final boolean turboFlowLines = cfg.turboFlowLines;
+        final String runLabel = buildShortLabel(mapped, settings);
 
         int preferredCellPx = mapped ? settings.resolution() : Math.min(128, Math.max(64, settings.resolution()));
         final FolderMosaicHelper.CompositeSize comp = FolderMosaicHelper.computeCompositeSize(
@@ -268,7 +623,7 @@ public class FolderPreviewScreen extends ScaledPanelScreen {
                 }
 
                 if (jobs.isEmpty()) {
-                    this.flushBuffer(abgr, outW, outH, myGen);
+                    this.flushBuffer(abgr, outW, outH, runLabel, myGen);
                     if (this.renderGen.get() == myGen && !this.closed) {
                         this.rendering = false;
                     }
@@ -282,7 +637,7 @@ public class FolderPreviewScreen extends ScaledPanelScreen {
                 final Object flushLock = new Object();
                 final AtomicLong lastFlushMs = new AtomicLong(System.currentTimeMillis());
 
-                Runnable processAll = () -> {
+                Runnable processSequential = () -> {
                     for (TileJob job : jobs) {
                         if (this.renderGen.get() != myGen || this.closed) {
                             return;
@@ -290,13 +645,15 @@ public class FolderPreviewScreen extends ScaledPanelScreen {
                         this.renderSingleTile(job, abgr, outW, cellPx, mapped, settings, dyeIds, shadeSum, shadeCount);
                         int countNow = done.incrementAndGet();
                         this.renderedTiles = countNow;
-                        this.uniqueDyeCount = dyeIds.size();
+                        if (mapped) {
+                            this.uniqueDyeCount = dyeIds.size();
+                        }
                         long now = System.currentTimeMillis();
                         if (countNow == jobs.size() || now - lastFlushMs.get() >= 250L) {
                             synchronized (flushLock) {
                                 if (countNow == jobs.size() || System.currentTimeMillis() - lastFlushMs.get() >= 250L) {
                                     lastFlushMs.set(System.currentTimeMillis());
-                                    this.flushBuffer(abgr, outW, outH, myGen);
+                                    this.flushBuffer(abgr, outW, outH, runLabel, myGen);
                                 }
                             }
                         }
@@ -304,7 +661,7 @@ public class FolderPreviewScreen extends ScaledPanelScreen {
                 };
 
                 if (jobs.size() <= 4) {
-                    processAll.run();
+                    processSequential.run();
                 } else {
                     int threads = Math.min(4, Math.max(1, Runtime.getRuntime().availableProcessors()));
                     pool = Executors.newFixedThreadPool(threads, r -> {
@@ -329,7 +686,7 @@ public class FolderPreviewScreen extends ScaledPanelScreen {
                                 synchronized (flushLock) {
                                     if (countNow == jobs.size() || System.currentTimeMillis() - lastFlushMs.get() >= 250L) {
                                         lastFlushMs.set(System.currentTimeMillis());
-                                        this.flushBuffer(abgr, outW, outH, myGen);
+                                        this.flushBuffer(abgr, outW, outH, runLabel, myGen);
                                     }
                                 }
                             }
@@ -356,7 +713,7 @@ public class FolderPreviewScreen extends ScaledPanelScreen {
                         this.estimatedTotalMs = -1L;
                         this.uniqueDyeCount = 0;
                     }
-                    this.flushBuffer(abgr, outW, outH, myGen);
+                    this.flushBuffer(abgr, outW, outH, runLabel, myGen);
                     this.rendering = false;
                 }
             } catch (Exception e) {
@@ -438,9 +795,18 @@ public class FolderPreviewScreen extends ScaledPanelScreen {
         }
     }
 
-    private void flushBuffer(int[] abgr, int outW, int outH, int myGen) {
+    private void flushBuffer(int[] abgr, int outW, int outH, String runLabel, int myGen) {
         if (this.renderGen.get() != myGen || this.closed) {
             return;
+        }
+        synchronized (this.pinLock) {
+            if (this.renderGen.get() != myGen || this.closed) {
+                return;
+            }
+            this.latestAbgr = abgr.clone();
+            this.latestW = outW;
+            this.latestH = outH;
+            this.latestLabel = runLabel;
         }
         NativeImage ni = new NativeImage(outW, outH, false);
         for (int y = 0; y < outH; y++) {
@@ -464,11 +830,14 @@ public class FolderPreviewScreen extends ScaledPanelScreen {
             this.texW = outW;
             this.texH = outH;
             this.hasTexture = true;
+            this.updateVisibility();
         });
     }
 
     private double[] computeDrawRect() {
-        int innerW = VP_W - 4;
+        int vpx = this.vpX();
+        int vpw = this.vpW();
+        int innerW = vpw - 4;
         int innerH = VP_H - 4;
         int cols = Math.max(1, this.layout.cols());
         int rows = Math.max(1, this.layout.rows());
@@ -483,7 +852,7 @@ public class FolderPreviewScreen extends ScaledPanelScreen {
         this.panX = Math.max(-maxPanX, Math.min(maxPanX, this.panX));
         this.panY = Math.max(-maxPanY, Math.min(maxPanY, this.panY));
 
-        double drawX = VP_X + VP_W * 0.5 - drawW * 0.5 + this.panX;
+        double drawX = vpx + vpw * 0.5 - drawW * 0.5 + this.panX;
         double drawY = VP_Y + VP_H * 0.5 - drawH * 0.5 + this.panY;
         return new double[]{drawX, drawY, drawW, drawH};
     }
@@ -494,7 +863,7 @@ public class FolderPreviewScreen extends ScaledPanelScreen {
         if (Math.abs(nextZoom - oldZoom) < 1e-4) {
             return;
         }
-        double cx = VP_X + VP_W * 0.5;
+        double cx = this.vpX() + this.vpW() * 0.5;
         double cy = VP_Y + VP_H * 0.5;
         double ratio = nextZoom / oldZoom;
         this.panX = (anchorX - cx) - ((anchorX - cx) - this.panX) * ratio;
@@ -508,6 +877,9 @@ public class FolderPreviewScreen extends ScaledPanelScreen {
         this.hoveredRow = -1;
         this.hoveredCol = -1;
 
+        AutoPaletteConfig cfg = AutoPaletteConfig.get();
+        DitherEngine.DitheringMode mode = DitherEngine.DitheringMode.byId(cfg.ditheringModeId);
+
         context.fill(0, 0, PANEL_W, PANEL_H, 0x70101012);
         drawOutline(context, 0, 0, PANEL_W, PANEL_H, 0x55FFFFFF);
         context.fill(0, 0, PANEL_W, 20, 0x66000000);
@@ -519,30 +891,76 @@ public class FolderPreviewScreen extends ScaledPanelScreen {
         context.drawCenteredString(this.font, this.trimToWidth(titleStr, PANEL_W - 20), PANEL_W / 2, 6, 0xFFFFFFFF);
 
         // Toolbar inline readouts (cols, x, rows, zoom)
-        context.fill(171, 22, 189, 39, 0x52000000);
-        drawOutline(context, 171, 22, 18, 17, 0x38FFFFFF);
-        context.drawCenteredString(this.font, String.valueOf(this.layout.cols()), 180, 27, this.manualGrid ? 0xFFFFDD66 : 0xFF88FFAA);
+        context.fill(203, 22, 220, 39, 0x52000000);
+        drawOutline(context, 203, 22, 17, 17, 0x38FFFFFF);
+        context.drawCenteredString(this.font, String.valueOf(this.layout.cols()), 211, 27, this.manualGrid ? 0xFFFFDD66 : 0xFF88FFAA);
 
-        context.drawCenteredString(this.font, "×", 209, 27, 0xFFBBBBBB);
+        context.drawCenteredString(this.font, "×", 238, 27, 0xFFBBBBBB);
 
-        context.fill(229, 22, 247, 39, 0x52000000);
-        drawOutline(context, 229, 22, 18, 17, 0x38FFFFFF);
-        context.drawCenteredString(this.font, String.valueOf(this.layout.rows()), 238, 27, this.manualGrid ? 0xFFFFDD66 : 0xFF88FFAA);
+        context.fill(257, 22, 274, 39, 0x52000000);
+        drawOutline(context, 257, 22, 17, 17, 0x38FFFFFF);
+        context.drawCenteredString(this.font, String.valueOf(this.layout.rows()), 265, 27, this.manualGrid ? 0xFFFFDD66 : 0xFF88FFAA);
 
-        context.fill(324, 22, 356, 39, 0x52000000);
-        drawOutline(context, 324, 22, 32, 17, 0x38FFFFFF);
+        context.fill(340, 22, 368, 39, 0x52000000);
+        drawOutline(context, 340, 22, 28, 17, 0x38FFFFFF);
         String zoomLabel = (Math.abs(this.zoom - Math.rint(this.zoom)) < 0.05)
                 ? ((int) Math.rint(this.zoom)) + ".0x"
                 : String.format("%.1fx", this.zoom);
-        context.drawCenteredString(this.font, zoomLabel, 340, 27, 0xFFDDDDDD);
+        context.drawCenteredString(this.font, zoomLabel, 354, 27, 0xFFDDDDDD);
+
+        // Left settings sidebar backdrop & info card
+        if (this.showSettingsPanel) {
+            context.fill(SIDE_X, SIDE_Y, SIDE_X + SIDE_W, SIDE_Y + SIDE_H, 0x52000000);
+            drawOutline(context, SIDE_X, SIDE_Y, SIDE_W, SIDE_H, 0x38FFFFFF);
+
+            if (!this.showDitherPicker) {
+                context.fill(25, 63, 55, 79, 0x52000000);
+                drawOutline(context, 25, 63, 30, 16, 0x38FFFFFF);
+                String strLabel = mode.supportsStrength ? cfg.ditheringStrengthPercent + "%" : "—";
+                context.drawCenteredString(this.font, strLabel, 40, 67, mode.supportsStrength ? 0xFFFFDD66 : 0xFF888888);
+
+                context.fill(11, 175, 141, 231, 0x48000000);
+                drawOutline(context, 11, 175, 130, 56, 0x2EFFFFFF);
+                context.drawString(this.font, this.trimToWidth("§f" + mode.displayName, 122), 15, 179, 0xFFFFFFFF);
+                String line2 = (mode.supportsStrength ? cfg.ditheringStrengthPercent + "% · " : "")
+                        + (mode.supportsSerpentine ? (cfg.serpentineDithering ? "Serp · " : "Scan · ") : DitherEngine.ColorMetric.byId(cfg.colorMetricId).label + " · ")
+                        + ArtMapCache.CANVAS_SIZES[cfg.canvasSizeIndex] + "px";
+                context.drawString(this.font, this.trimToWidth(line2, 122), 15, 190, 0xFFBBBBBB);
+
+                String line3 = this.hasPinA
+                        ? "§eA: §f" + this.pinnedLabel
+                        : "§8Click Pin A to compare";
+                context.drawString(this.font, this.trimToWidth(line3, 122), 15, 201, 0xFFE8E8E8);
+
+                String line4;
+                if (this.rendering) {
+                    line4 = "§eRendering " + this.renderedTiles + "/" + this.totalRenderTiles + "...";
+                } else if (this.showMapped && this.uniqueDyeCount > 0) {
+                    line4 = "§a" + this.uniqueDyeCount + " dyes"
+                            + (this.estimatedTotalMs > 0L ? " §7· ~" + EtaPredictor.formatEtaShort(this.estimatedTotalMs) : "");
+                } else if (!this.showMapped) {
+                    line4 = "§7Original unmapped tiles";
+                } else {
+                    line4 = "§7Ready";
+                }
+                context.drawString(this.font, this.trimToWidth(line4, 122), 15, 212, 0xFFDDDDDD);
+
+                String line5 = (this.viewingPinA && this.hasPinA)
+                        ? "§eViewing: Pin A"
+                        : (this.showMapped ? (this.hasPinA ? "§aViewing: Live (B)" : "§bViewing: Mapped") : "§eViewing: Original");
+                context.drawString(this.font, this.trimToWidth(line5, 122), 15, 222, 0xFFFFFFFF);
+            }
+        }
 
         // Main mosaic viewport
-        context.fill(VP_X, VP_Y, VP_X + VP_W, VP_Y + VP_H, 0x62000000);
-        drawOutline(context, VP_X, VP_Y, VP_W, VP_H, 0x38FFFFFF);
+        int vpx = this.vpX();
+        int vpw = this.vpW();
+        context.fill(vpx, VP_Y, vpx + vpw, VP_Y + VP_H, 0x62000000);
+        drawOutline(context, vpx, VP_Y, vpw, VP_H, 0x38FFFFFF);
 
-        int ix0 = VP_X + 1;
+        int ix0 = vpx + 1;
         int iy0 = VP_Y + 1;
-        int ix1 = VP_X + VP_W - 1;
+        int ix1 = vpx + vpw - 1;
         int iy1 = VP_Y + VP_H - 1;
 
         double[] rect = this.computeDrawRect();
@@ -560,27 +978,33 @@ public class FolderPreviewScreen extends ScaledPanelScreen {
         int cx1 = Math.min(ix1, (int) Math.ceil(drawX + drawW));
         int cy1 = Math.min(iy1, (int) Math.ceil(drawY + drawH));
 
-        if (this.hasTexture && this.texW > 0 && this.texH > 0 && cx1 > cx0 && cy1 > cy0) {
-            float u0 = (float) Math.max(0.0, Math.min(this.texW, ((cx0 - drawX) / drawW) * this.texW));
-            float v0 = (float) Math.max(0.0, Math.min(this.texH, ((cy0 - drawY) / drawH) * this.texH));
-            float u1 = (float) Math.max(u0, Math.min(this.texW, ((cx1 - drawX) / drawW) * this.texW));
-            float v1 = (float) Math.max(v0, Math.min(this.texH, ((cy1 - drawY) / drawH) * this.texH));
-            int regW = Math.max(1, Math.min(this.texW - (int) Math.floor(u0), Math.round(u1 - u0)));
-            int regH = Math.max(1, Math.min(this.texH - (int) Math.floor(v0), Math.round(v1 - v0)));
+        boolean showPin = this.viewingPinA && this.hasPinA && this.pinnedW > 0 && this.pinnedH > 0;
+        ResourceLocation activeTex = showPin ? PIN_A_TEX_ID : MOSAIC_TEX_ID;
+        int activeW = showPin ? this.pinnedW : this.texW;
+        int activeH = showPin ? this.pinnedH : this.texH;
+        boolean canDrawTex = showPin || (this.hasTexture && this.texW > 0 && this.texH > 0);
+
+        if (canDrawTex && activeW > 0 && activeH > 0 && cx1 > cx0 && cy1 > cy0) {
+            float u0 = (float) Math.max(0.0, Math.min(activeW, ((cx0 - drawX) / drawW) * activeW));
+            float v0 = (float) Math.max(0.0, Math.min(activeH, ((cy0 - drawY) / drawH) * activeH));
+            float u1 = (float) Math.max(u0, Math.min(activeW, ((cx1 - drawX) / drawW) * activeW));
+            float v1 = (float) Math.max(v0, Math.min(activeH, ((cy1 - drawY) / drawH) * activeH));
+            int regW = Math.max(1, Math.min(activeW - (int) Math.floor(u0), Math.round(u1 - u0)));
+            int regH = Math.max(1, Math.min(activeH - (int) Math.floor(v0), Math.round(v1 - v0)));
 
             context.blit(
                     RenderPipelines.GUI_TEXTURED,
-                    MOSAIC_TEX_ID,
+                    activeTex,
                     cx0, cy0,
                     u0, v0,
                     cx1 - cx0, cy1 - cy0,
                     regW, regH,
-                    this.texW, this.texH
+                    activeW, activeH
             );
         } else if (this.sortedImages.isEmpty()) {
-            context.drawCenteredString(this.font, "No images in folder", VP_X + VP_W / 2, VP_Y + VP_H / 2 - 4, 0xFFAAAAAA);
+            context.drawCenteredString(this.font, "No images in folder", vpx + vpw / 2, VP_Y + VP_H / 2 - 4, 0xFFAAAAAA);
         } else {
-            context.drawCenteredString(this.font, "Rendering mosaic...", VP_X + VP_W / 2, VP_Y + VP_H / 2 - 4, 0xFFDDDDDD);
+            context.drawCenteredString(this.font, "Rendering mosaic...", vpx + vpw / 2, VP_Y + VP_H / 2 - 4, 0xFFDDDDDD);
         }
 
         if (this.showGrid && cx1 > cx0 && cy1 > cy0) {
@@ -629,6 +1053,27 @@ public class FolderPreviewScreen extends ScaledPanelScreen {
             }
         }
 
+        // Viewport frame badge for instant A/B compare clarity
+        String vpBadge = null;
+        int vpBadgeColor = 0xFFFFFFFF;
+        if (showPin) {
+            vpBadge = "PIN A: " + this.pinnedLabel;
+            vpBadgeColor = 0xFFFFDD55;
+        } else if (!this.showMapped) {
+            vpBadge = "ORIGINAL";
+            vpBadgeColor = 0xFFFFEE88;
+        } else if (this.hasPinA) {
+            vpBadge = "LIVE (B): " + (this.latestLabel.isEmpty() ? mode.displayName : this.latestLabel);
+            vpBadgeColor = 0xFF66EEFF;
+        }
+        if (vpBadge != null) {
+            String trimmed = this.trimToWidth(vpBadge, vpw - 16);
+            int bw = this.font.width(trimmed) + 8;
+            context.fill(ix0 + 3, iy0 + 3, ix0 + 3 + bw, iy0 + 15, 0xB8000000);
+            drawOutline(context, ix0 + 3, iy0 + 3, bw, 12, (vpBadgeColor & 0x00FFFFFF) | 0x88000000);
+            context.drawString(this.font, trimmed, ix0 + 7, iy0 + 5, vpBadgeColor);
+        }
+
         // Hover hit-test + clipped gold border
         if (mouseX >= cx0 && mouseX < cx1 && mouseY >= cy0 && mouseY < cy1 && cellDrawW > 0 && cellDrawH > 0) {
             int col = Math.max(0, Math.min(cols - 1, (int) ((mouseX - drawX) / cellDrawW)));
@@ -652,7 +1097,7 @@ public class FolderPreviewScreen extends ScaledPanelScreen {
         // Bottom viewport progress bar while rendering
         if (this.rendering && this.totalRenderTiles > 0) {
             int pct = Math.min(100, (this.renderedTiles * 100) / Math.max(1, this.totalRenderTiles));
-            int fillW = ((VP_W - 2) * pct) / 100;
+            int fillW = ((vpw - 2) * pct) / 100;
             context.fill(ix0, VP_Y + VP_H - 3, ix1, iy1, 0x88000000);
             if (fillW > 0) {
                 context.fill(ix0, VP_Y + VP_H - 3, ix0 + fillW, iy1, 0xFF44EE66);
@@ -693,6 +1138,50 @@ public class FolderPreviewScreen extends ScaledPanelScreen {
         context.drawString(this.font, this.trimToWidth(summary, PANEL_W - 22 - hintW), 8, 240, summaryColor);
 
         this.extractWidgets(context, mouseX, mouseY, delta);
+
+        if (this.showSettingsPanel && this.showDitherPicker) {
+            this.renderDitherPickerOverlay(context, mouseX, mouseY);
+        }
+    }
+
+    private void renderDitherPickerOverlay(GuiGraphics context, int mouseX, int mouseY) {
+        int ox = PICKER_X;
+        int oy = PICKER_Y;
+        int ow = PICKER_W;
+        int oh = PICKER_H;
+        context.fill(ox - 1, oy - 1, ox + ow + 1, oy + oh + 1, 0xE6121214);
+        drawOutline(context, ox - 1, oy - 1, ow + 2, oh + 2, 0x88FFFFFF);
+
+        DitherEngine.DitheringMode[] modes = DitherEngine.DitheringMode.values();
+        String currentId = AutoPaletteConfig.get().ditheringModeId;
+        int visibleRows = (oh - 4) / PICKER_ROW_H;
+        int maxScroll = Math.max(0, modes.length - visibleRows);
+        this.ditherPickerScroll = Math.max(0, Math.min(maxScroll, this.ditherPickerScroll));
+
+        for (int i = 0; i < Math.min(visibleRows, modes.length - this.ditherPickerScroll); i++) {
+            DitherEngine.DitheringMode m = modes[this.ditherPickerScroll + i];
+            int ry = oy + 2 + i * PICKER_ROW_H;
+            boolean hovered = mouseX >= ox && mouseX <= ox + ow - 5 && mouseY >= ry && mouseY < ry + PICKER_ROW_H;
+            boolean selected = m.name().equalsIgnoreCase(currentId);
+            int bg = selected ? 0x7722AA55 : (hovered ? 0x40FFFFFF : 0x33000000);
+            context.fill(ox, ry, ox + ow - 5, ry + PICKER_ROW_H, bg);
+            int catColor = switch (m.category) {
+                case NONE -> 0xFF88CCFF;
+                case DIFFUSION -> 0xFF88FFAA;
+                case ORDERED -> 0xFFFFDD66;
+                case NOISE -> 0xFFDD99FF;
+            };
+            context.drawString(this.font, this.trimToWidth(m.displayName, ow - 21), ox + 3, ry + 4, selected ? 0xFFFFFFFF : 0xFFEEEEEE);
+            context.drawString(this.font, m.category.label.substring(0, 1), ox + ow - 13, ry + 4, catColor);
+        }
+
+        if (maxScroll > 0) {
+            int barX = ox + ow - 3;
+            int thumbH = Math.max(16, ((oh - 4) * visibleRows) / modes.length);
+            int thumbY = oy + 2 + (((oh - 4) - thumbH) * this.ditherPickerScroll) / maxScroll;
+            context.fill(barX, oy + 2, barX + 3, oy + oh - 2, 0x30000000);
+            context.fill(barX, thumbY, barX + 3, thumbY + thumbH, 0x88FFFFFF);
+        }
     }
 
     @Override
@@ -714,19 +1203,52 @@ public class FolderPreviewScreen extends ScaledPanelScreen {
 
         int lx = this.toLocalMouseX(screenMouseX);
         int ly = this.toLocalMouseY(screenMouseY);
-        if (lx >= 156 && lx <= 262 && ly >= 22 && ly <= 39) {
+        if (lx >= 189 && lx <= 288 && ly >= 22 && ly <= 39) {
             context.setComponentTooltipForNextFrame(this.font, List.of(
                     Component.literal("§bGrid Override: §fCols × Rows"),
                     Component.literal("§7Shift-click §f-/+§7 to step by 5."),
                     Component.literal("§8Detected: §f" + this.layout.sourceLabel())
+            ), screenMouseX, screenMouseY);
+        } else if (this.showSettingsPanel && !this.showDitherPicker && lx >= 11 && lx <= 75 && ly >= 155 && ly <= 171) {
+            context.setComponentTooltipForNextFrame(this.font, List.of(
+                    Component.literal("§ePin A Snapshot"),
+                    Component.literal("§7Freezes the current mosaic so you can"),
+                    Component.literal("§7tweak dithering/settings and compare.")
+            ), screenMouseX, screenMouseY);
+        } else if (this.showSettingsPanel && !this.showDitherPicker && lx >= 77 && lx <= 141 && ly >= 155 && ly <= 171) {
+            context.setComponentTooltipForNextFrame(this.font, List.of(
+                    Component.literal("§bBlink Compare A ↔ Live"),
+                    Component.literal("§7Flips instantly between Pin A and your"),
+                    Component.literal("§7current settings at the same zoom/pan.")
             ), screenMouseX, screenMouseY);
         }
     }
 
     @Override
     protected boolean onPanelMouseClicked(double mx, double my, int button) {
+
+        if (this.showSettingsPanel && this.showDitherPicker && button == InputConstants.MOUSE_BUTTON_LEFT) {
+            if (mx >= PICKER_X && mx <= PICKER_X + PICKER_W && my >= PICKER_Y && my <= PICKER_Y + PICKER_H) {
+                int row = (int) ((my - (PICKER_Y + 2)) / PICKER_ROW_H);
+                int idx = this.ditherPickerScroll + row;
+                DitherEngine.DitheringMode[] modes = DitherEngine.DitheringMode.values();
+                if (row >= 0 && idx >= 0 && idx < modes.length) {
+                    AutoPaletteConfig.get().ditheringModeId = modes[idx].name();
+                    this.showDitherPicker = false;
+                    this.onSettingModified();
+                }
+                return true;
+            }
+            if (!this.ditherModeBtn.isMouseOver(mx, my)) {
+                this.showDitherPicker = false;
+                this.updateVisibility();
+            }
+        }
+
         if (button == InputConstants.MOUSE_BUTTON_LEFT) {
-            if (mx >= VP_X && mx <= VP_X + VP_W && my >= VP_Y && my <= VP_Y + VP_H) {
+            int vpx = this.vpX();
+            int vpw = this.vpW();
+            if (mx >= vpx && mx <= vpx + vpw && my >= VP_Y && my <= VP_Y + VP_H) {
                 this.dragging = true;
                 this.dragMoved = false;
                 this.dragStartX = mx;
@@ -769,7 +1291,7 @@ public class FolderPreviewScreen extends ScaledPanelScreen {
                 if (tile != null) {
                     ArtMapCache.INSTANCE.selectImage(tile);
                     ArtMapCache.INSTANCE.setNotice("Selected " + tile.getFileName(), 0xFF66FF88);
-                    this.onClose();
+                    this.closeScreen(false);
                     return true;
                 }
             }
@@ -780,7 +1302,18 @@ public class FolderPreviewScreen extends ScaledPanelScreen {
 
     @Override
     protected boolean onPanelMouseScrolled(double mouseX, double mouseY, double horizontalAmount, double verticalAmount) {
-        if (mouseX >= VP_X && mouseX <= VP_X + VP_W && mouseY >= VP_Y && mouseY <= VP_Y + VP_H) {
+        if (this.showSettingsPanel && this.showDitherPicker
+                && mouseX >= PICKER_X && mouseX <= PICKER_X + PICKER_W
+                && mouseY >= PICKER_Y && mouseY <= PICKER_Y + PICKER_H) {
+            int visibleRows = (PICKER_H - 4) / PICKER_ROW_H;
+            int maxScroll = Math.max(0, DitherEngine.DitheringMode.values().length - visibleRows);
+            this.ditherPickerScroll = Math.max(0, Math.min(maxScroll, this.ditherPickerScroll + (verticalAmount > 0 ? -1 : 1)));
+            return true;
+        }
+
+        int vpx = this.vpX();
+        int vpw = this.vpW();
+        if (mouseX >= vpx && mouseX <= vpx + vpw && mouseY >= VP_Y && mouseY <= VP_Y + VP_H) {
             double factor = verticalAmount > 0 ? 1.25 : (1.0 / 1.25);
             this.zoomBy(factor, mouseX, mouseY);
             return true;
@@ -789,15 +1322,41 @@ public class FolderPreviewScreen extends ScaledPanelScreen {
     }
 
     @Override
-    public void onClose() {
+    public boolean keyPressed(int keyCode, int scanCode, int modifiers) {
+        if (this.showDitherPicker && keyCode == InputConstants.KEY_ESCAPE) {
+            this.showDitherPicker = false;
+            this.updateVisibility();
+            return true;
+        }
+        return super.keyPressed(keyCode, scanCode, modifiers);
+    }
+
+    private void closeScreen(boolean reprocessActiveIfChanged) {
         this.closed = true;
         this.renderGen.incrementAndGet();
+        Minecraft mc = Minecraft.getInstance();
         if (this.mosaicTexture != null) {
-            Minecraft.getInstance().getTextureManager().release(MOSAIC_TEX_ID);
+            mc.getTextureManager().release(MOSAIC_TEX_ID);
             this.mosaicTexture = null;
             this.hasTexture = false;
         }
-        Minecraft.getInstance().setScreen(this.parent);
+        if (this.pinATexture != null) {
+            mc.getTextureManager().release(PIN_A_TEX_ID);
+            this.pinATexture = null;
+            this.hasPinA = false;
+        }
+        synchronized (this.pinLock) {
+            this.latestAbgr = null;
+        }
+        if (reprocessActiveIfChanged && this.settingsChanged) {
+            ArtMapCache.INSTANCE.reprocessCurrentImage();
+        }
+        mc.setScreen(this.parent);
+    }
+
+    @Override
+    public void onClose() {
+        this.closeScreen(true);
     }
 
     @Override
