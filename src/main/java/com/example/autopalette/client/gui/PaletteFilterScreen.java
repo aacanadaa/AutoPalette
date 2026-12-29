@@ -275,7 +275,12 @@ public class PaletteFilterScreen extends ScaledPanelScreen {
                     0xFF66FF88
             );
         }
-        Minecraft.getInstance().gui.setScreen(new DrawScreen());
+        if (this.parent instanceof FolderPreviewScreen fp) {
+            fp.onExternalSettingsChanged();
+            Minecraft.getInstance().gui.setScreen(this.parent);
+        } else {
+            Minecraft.getInstance().gui.setScreen(new DrawScreen());
+        }
     }
 
     @Override
