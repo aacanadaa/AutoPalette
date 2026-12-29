@@ -132,17 +132,25 @@ public abstract class ScaledPanelScreen extends Screen {
     }
 
     @Override
-    public boolean mouseReleased(MouseButtonEvent event) {
-        return super.mouseReleased(this.toLocalEvent(event));
+    public final boolean mouseReleased(MouseButtonEvent event) {
+        return this.onPanelMouseReleased(this.toLocalEvent(event));
+    }
+
+    protected boolean onPanelMouseReleased(MouseButtonEvent localEvent) {
+        return super.mouseReleased(localEvent);
     }
 
     @Override
-    public boolean mouseDragged(MouseButtonEvent event, double dragX, double dragY) {
-        return super.mouseDragged(
+    public final boolean mouseDragged(MouseButtonEvent event, double dragX, double dragY) {
+        return this.onPanelMouseDragged(
                 this.toLocalEvent(event),
                 dragX / this.panelScale,
                 dragY / this.panelScale
         );
+    }
+
+    protected boolean onPanelMouseDragged(MouseButtonEvent localEvent, double localDragX, double localDragY) {
+        return super.mouseDragged(localEvent, localDragX, localDragY);
     }
 
     @Override
@@ -161,6 +169,14 @@ public abstract class ScaledPanelScreen extends Screen {
 
     protected final boolean superMouseClickedLocal(MouseButtonEvent localEvent, boolean doubleClick) {
         return super.mouseClicked(localEvent, doubleClick);
+    }
+
+    protected final boolean superMouseReleasedLocal(MouseButtonEvent localEvent) {
+        return super.mouseReleased(localEvent);
+    }
+
+    protected final boolean superMouseDraggedLocal(MouseButtonEvent localEvent, double localDragX, double localDragY) {
+        return super.mouseDragged(localEvent, localDragX, localDragY);
     }
 
     protected final boolean superMouseScrolledLocal(double localX, double localY, double horizontalAmount, double verticalAmount) {
